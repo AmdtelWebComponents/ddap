@@ -1,43 +1,37 @@
-# Astro Starter Kit: Minimal
+# DDAP
+
+A proposed mobile-first social network where people control their identity, profiles, and what they share. Dating and meeting are optional use cases within a broader social experience. The intended stack is Astro, Lit web components, and Open Props, with Cardano wallet sign-in and an exploration of Midnight for privacy-preserving credentials and pseudonymous verification.
+
+## Status
+
+This repository contains an early Astro, Lit, and Open Props prototype, not a working dating service. The dashboard can detect and request permission from injected CIP-30 Cardano wallets; it does not sign a challenge, authenticate an account, or persist a wallet session. A profile draft exists only in page memory, is not encrypted, and disappears on refresh. Use fictional details only; do not use this prototype for production.
+
+Encrypted storage, verified wallet authentication, discovery, chat, video, and Midnight are not implemented. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
+
+The initial direction is an invite-only prototype with a local encrypted vault and Cardano wallet authentication. Public discovery and real-user testing are gated on privacy, recovery, abuse-prevention, and security decisions. Decentralized does not mean serverless: discovery, offline delivery, signaling, and relay services may still be necessary.
+
+## Development
+
+Requires Node.js `>=22.23.4` and pnpm. From the project root:
 
 ```sh
-pnpm create astro@latest -- --template minimal
+pnpm install
+pnpm dev
+pnpm test
+pnpm build
+pnpm preview
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+The development server normally runs at `http://localhost:4321`. For the background-server workflow, see [AGENTS.md](AGENTS.md). `pnpm test` runs the focused Node tests; there is currently no lint script.
 
-## 🚀 Project Structure
+The dashboard photo is hosted locally and sourced from [Unsplash](https://unsplash.com/).
 
-Inside of your Astro project, you'll see the following folders and files:
+## Planning documents
 
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
-```
+- [Roadmap](docs/roadmap.md): phases, acceptance criteria, release gates, and initial work.
+- [Architecture and options](docs/architecture.md): onboarding, identity, encrypted storage, discovery, messaging, video, and tradeoffs.
+- [Identity and trust](docs/identity.md): pseudonymous profiles, selective disclosure, peer attestations, and research gates.
+- [Privacy and safety](docs/privacy-safety.md): threat model, sharing, location, abuse handling, and launch checks.
+- [Agent guidance](AGENTS.md): project-wide development instructions and official Astro references.
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
-
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
-
-Any static assets, like images, can be placed in the `public/` directory.
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `pnpm install`             | Installs dependencies                            |
-| `pnpm dev`             | Starts local dev server at `localhost:4321`      |
-| `pnpm build`           | Build your production site to `./dist/`          |
-| `pnpm preview`         | Preview your build locally, before deploying     |
-| `pnpm astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `pnpm astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+All proposed choices are subject to validation; the documents distinguish design targets from functionality that exists today.
