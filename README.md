@@ -22,7 +22,21 @@ pnpm build
 pnpm preview
 ```
 
-The development server normally runs at `http://localhost:4321`. For the background-server workflow, see [AGENTS.md](AGENTS.md). `pnpm test` runs the focused Node tests; there is currently no lint script.
+The development server normally runs at `http://localhost:4321`. `pnpm test` runs the focused Node tests; there is currently no lint script.
+
+### Background dev server
+
+Start the server in the background with `pnpm astro dev --background`. A background server keeps running after its terminal closes, so check and stop it before ending a session:
+
+```sh
+pnpm astro dev status   # reports whether a background server is running, with its PID and URL
+pnpm astro dev stop     # stops the background server
+pnpm astro dev logs --follow   # streams its logs
+```
+
+To confirm nothing still listens on port 4321 (Linux), run `ss -ltnp 'sport = :4321'`; empty output means the port is free. On macOS, use `lsof -i :4321`. A server started with `pnpm dev` runs in the foreground and stops with Ctrl+C.
+
+Use `--host` only for local LAN prototyping (`pnpm astro dev --host --background`). LAN HTTP is not suitable for production wallet authentication or real personal data. See [AGENTS.md](AGENTS.md) for agent guidance.
 
 The dashboard photo is hosted locally and sourced from [Unsplash](https://unsplash.com/).
 
