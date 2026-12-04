@@ -4,9 +4,14 @@ A proposed mobile-first social network where people control their identity, prof
 
 ## Status
 
-This repository contains an early Astro, Lit, and Open Props prototype, not a working dating service. The dashboard can detect and request permission from injected CIP-30 Cardano wallets; it does not sign a challenge, authenticate an account, or persist a wallet session. A profile draft exists only in page memory, is not encrypted, and disappears on refresh. Use fictional details only; do not use this prototype for production.
+This repository contains an early Astro, Lit, and Open Props prototype, not a working dating or social service. Phase 1 (app foundation) is complete. Phase 2 (wallet and local vault) is implemented on `phase/02-wallet-vault` and is not yet pushed or merged:
 
-Encrypted storage, verified wallet authentication, discovery, chat, video, and Midnight are not implemented. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
+- Cardano wallet sign-in through CIP-30 `signData` with a CIP-8 challenge, on mainnet and testnet. Signing is off-chain only; no transactions are sent. Verification is local only.
+- Profile fields (display name, avatar URL, bio) stored in an encrypted local vault, one per wallet address, with passphrase unlock, lock, and `.enc` export and restore.
+
+Not implemented: server-issued challenges and replay tracking, server verification (`/api/auth/verify` is a stub that returns `pending_verification` and does not gate login), discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
+
+Manually tested wallets: Lace, Nufi, Eternl, and Brave. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
 
 The initial direction is an invite-only prototype with a local encrypted vault and Cardano wallet authentication. Public discovery and real-user testing are gated on privacy, recovery, abuse-prevention, and security decisions. Decentralized does not mean serverless: discovery, offline delivery, signaling, and relay services may still be necessary.
 
