@@ -3,11 +3,13 @@
 ## Handoff: Current State
 
 - Product direction: a mobile-first social network for user-controlled profiles and sharing. Dating and meeting are optional use cases.
-- Current phase branch: `phase/01-app-foundation`; phase 1 is committed. Use a separate `phase/<number>-<short-name>` branch for each next phase, based on the agreed integration branch after prior work is integrated. Preserve user changes; do not push or merge unless asked.
+- Current phase branch: `phase/02-wallet-vault`; phase 1 is merged into the integration branch, and phase 2 is committed on its branch but not pushed or merged. Use a separate `phase/<number>-<short-name>` branch for each next phase, based on the agreed integration branch after prior work is integrated. Preserve user changes; do not push or merge unless asked.
 - The prototype has an Astro `BaseLayout.astro`, an `AppRoot.astro` mount, a Lit app controller, separate home/profile/wallet/shell view modules, shared profile and CIP-30 wallet-discovery helpers, Open Props, and focused Node tests.
-- Wallet connection requests CIP-30 permission and reads the network ID only. It does **not** sign an authentication challenge, create a verified login, or persist a wallet session. Profiles are in-memory demo drafts, not encrypted, and disappear on refresh. Use fictional data and test wallets only.
-- No credentials, privacy-preserving identity, anonymous verification, peer attestations, encrypted vault, social discovery, chat, video, or production service is implemented.
-- Continue from [docs/roadmap.md](../docs/roadmap.md). Next security-sensitive work is a test-network CIP-8 challenge-response and an independently keyed local vault/recovery design, following phase gates. Wallet connection is not login or vault recovery.
+- Phase 2 (`phase/02-wallet-vault`): wallet connection works on testnet and mainnet (signing is off-chain only; no transactions), tested manually with Lace, Nufi, Eternl, and Brave. It uses a CIP-30 `signData` CIP-8 challenge, verified locally with Ed25519 and the payment key hash. `signData` receives the bech32 form of the address; the hex form is used for verification. The app is serverless and static; do not add server routes without a design review.
+- Profiles (`displayName`, `avatarUrl`, `bio`) are stored encrypted in `localStorage` under a SHA-256 key of the wallet address. The vault key is PBKDF2-SHA256 (600,000 iterations) from a passphrase of at least 12 characters, with AES-GCM-256. A lost passphrase makes the vault unrecoverable. Export and restore use a `.enc` file.
+- Each wallet address is a separate identity with its own vault. Profiles are not linked across wallets.
+- No privacy-preserving identity, anonymous verification, peer attestations, social discovery, chat, video, or production service is implemented. Use fictional profile data only; never log or store wallet keys.
+- Continue from [docs/roadmap.md](../docs/roadmap.md). Server-side challenge issuance and replay tracking are not implemented.
 
 ## Canonical Project Notes
 
