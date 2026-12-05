@@ -21,7 +21,7 @@ This is an initial threat model and release checklist, not a security assessment
 
 ## Phase 2 prototype limits
 
-- The operator receives the wallet address, message, and signature at `/api/auth/verify`; the stub stores nothing, but any future implementation must define retention.
+- The app is serverless: the wallet address and signature are not sent to any server. Any future server component must define retention before it is added.
 - A mainnet address is publicly traceable on-chain. The login links the local profile to that address for anyone who can see the address, so do not use real identity with this prototype.
 - Browser `localStorage` is readable by any script on the origin. Encryption protects data at rest only; unlocked profile data is in page memory and exposed to XSS.
 - The avatar URL makes the viewer's browser contact the image host, revealing IP address and timing.

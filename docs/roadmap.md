@@ -23,14 +23,14 @@ The product direction is a social network for voluntary, privacy-conscious conne
 
 ## 2. Wallet and local vault
 
-- Implement a narrowly scoped CIP-30 adapter and server-verified CIP-8 challenge-response for an opt-in wallet session. Test denied access, unsupported signing, wallet/account changes, replay, expiry, logout, and mobile handoff.
+- Implement a narrowly scoped CIP-30 adapter and locally verified CIP-8 challenge-response for an opt-in wallet session. Test denied access, unsupported signing, wallet/account changes, replay, expiry, logout, and mobile handoff.
 - Implement the independently keyed local vault and a reviewed encrypted export/recovery flow; do not derive an encryption key from a public signature. Prototype profile creation, editing, explicit visibility, and deletion locally.
 - Complete security review of authentication, browser storage, key custody, and recovery. No real profiles before the real-user gate below.
 
 **Status (`phase/02-wallet-vault`, committed locally, not pushed or merged):**
 
-- Done: CIP-30 connection and CIP-8 `signData` challenge verified locally (Lace, Nufi, Eternl, and Brave tested manually); PBKDF2-SHA256 (600,000 iterations) and AES-GCM-256 vault; `.enc` export and restore; profile editing gated by unlock; stub `/api/auth/verify` route; tests for vault crypto and profiles.
-- Open: server-issued single-use challenges and replay tracking; server verification; a two-device test; unit tests for `cardano-auth.js` and `cbor.js`; security review of authentication, browser storage, and recovery; a documented decision on the stub route before production use.
+- Done: CIP-30 connection and CIP-8 `signData` challenge verified locally (Lace, Nufi, Eternl, and Brave tested manually); PBKDF2-SHA256 (600,000 iterations) and AES-GCM-256 vault; `.enc` export and restore; profile editing gated by unlock; tests for vault crypto and profiles. The app is serverless; no server route exists.
+- Open: replay protection (challenges are client-generated, so a captured signature can be replayed within its TTL); a two-device test; unit tests for `cardano-auth.js` and `cbor.js`; security review of authentication, browser storage, and recovery.
 
 **Exit:** two test devices can sign in where supported; a synthetic profile survives reload and can be restored from an encrypted export; replay and tampered vaults are rejected. Wallet access alone must not be presented as vault recovery.
 
@@ -83,7 +83,7 @@ Before a private pilot with real people: complete threat modeling and independen
 2. Record a mobile wallet compatibility matrix using two or more real devices and synthetic accounts.
 3. Continue the Astro/Lit app shell and local-only synthetic profile flow; add automated browser and accessibility coverage.
 4. Vault/recovery prototype is in place (passphrase-derived key, `.enc` export); complete review and tests for its threat boundaries before saving any real profile.
-5. Wallet sign-in prototype is in place (local CIP-8 verification); add server-issued challenges with explicit rejection and replay tests.
+5. Wallet sign-in prototype is in place (local CIP-8 verification); add replay protection with explicit rejection and tests, using a serverless design.
 6. Design a synthetic peer-attestation and anonymous credential experiment with a concrete claim and threat model; compare approaches before choosing a provider.
 
 ## Branch workflow

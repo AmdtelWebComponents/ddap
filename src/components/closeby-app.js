@@ -82,7 +82,7 @@ class ClosebyApp extends LitElement {
       this.network = network;
       this.lockVault();
       this.vaultStatus = (await vaultStore.load(address)) ? 'locked' : 'create';
-      this.verification = 'Wallet control proven on this device. Server verification is pending.';
+      this.verification = 'Wallet control proven on this device. Nothing is sent to a server.';
     }, 'Could not connect. Check your wallet permissions and try again.');
   }
 
@@ -92,12 +92,6 @@ class ClosebyApp extends LitElement {
     const signed = await api.signData(bech32FromAddress(address), challengePayloadHex(challenge.message)).catch(walletFailure('Signing the sign-in challenge'));
     if (!signed?.signature || !signed?.key) throw new Error('The wallet returned no signature.');
     verifyChallengeSignature({ address, message: challenge.message, expiresAt: challenge.expiresAt, signature: signed });
-    // The stub endpoint records the signed challenge for future server verification; its result does not gate login.
-    await fetch('/api/auth/verify', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ address, message: challenge.message, signature: signed.signature, key: signed.key }),
-    }).catch(() => undefined);
   }
 
   disconnect() {

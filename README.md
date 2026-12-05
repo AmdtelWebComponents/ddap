@@ -9,7 +9,7 @@ This repository contains an early Astro, Lit, and Open Props prototype, not a wo
 - Cardano wallet sign-in through CIP-30 `signData` with a CIP-8 challenge, on mainnet and testnet. Signing is off-chain only; no transactions are sent. Verification is local only.
 - Profile fields (display name, avatar URL, bio) stored in an encrypted local vault, one per wallet address, with passphrase unlock, lock, and `.enc` export and restore.
 
-Not implemented: server-issued challenges and replay tracking, server verification (`/api/auth/verify` is a stub that returns `pending_verification` and does not gate login), discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
+The app is serverless and static; nothing is sent to an operator. Not implemented: replay protection, discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
 
 Manually tested wallets: Lace, Nufi, Eternl, and Brave. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
 
