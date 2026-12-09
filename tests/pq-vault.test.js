@@ -4,6 +4,7 @@ import { deriveVaultRoot } from '../src/lib/vault-keys.js';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { deriveKemKeyPair, openPayload, sealPayload } from '../src/lib/pq-vault.js';
 import { utf8 } from '../src/lib/bytes.js';
+import { CorruptPacketError, WrongPassphraseError } from '../src/lib/vault-errors.js';
 
 const identity = 'k51qzi5uqu5examplename';
 const passphrase = 'correct horse battery';
@@ -31,20 +32,20 @@ test('does not contain the plaintext in the packet', async () => {
 test('rejects the wrong passphrase', async () => {
   const kem = await kemFor(1);
   const packet = await sealPayload({ identity, plaintext, passphrase, kemPublicKey: kem.publicKey });
-  await rejects(openPayload({ identity, packet, passphrase: 'wrong passphrase here', kemSecretKey: kem.secretKey }), /Could not open the vault/);
+  await rejects(openPayload({ identity, packet, passphrase: 'wrong passphrase here', kemSecretKey: kem.secretKey }), WrongPassphraseError);
 });
 
 test('rejects a KEM secret key from a different wallet', async () => {
   const kem = await kemFor(1);
   const other = await kemFor(2);
   const packet = await sealPayload({ identity, plaintext, passphrase, kemPublicKey: kem.publicKey });
-  await rejects(openPayload({ identity, packet, passphrase, kemSecretKey: other.secretKey }), /Could not open the vault/);
+  await rejects(openPayload({ identity, packet, passphrase, kemSecretKey: other.secretKey }), WrongPassphraseError);
 });
 
 test('rejects a different identity', async () => {
   const kem = await kemFor(1);
   const packet = await sealPayload({ identity, plaintext, passphrase, kemPublicKey: kem.publicKey });
-  await rejects(openPayload({ identity: 'k51other', packet, passphrase, kemSecretKey: kem.secretKey }), /Could not open the vault/);
+  await rejects(openPayload({ identity: 'k51other', packet, passphrase, kemSecretKey: kem.secretKey }), WrongPassphraseError);
 });
 
 test('rejects a tampered packet header and body', async () => {
@@ -53,7 +54,7 @@ test('rejects a tampered packet header and body', async () => {
   for (const index of [5, packet.length - 1]) {
     const tampered = packet.slice();
     tampered[index] ^= 0x01;
-    await rejects(openPayload({ identity, packet: tampered, passphrase, kemSecretKey: kem.secretKey }), /Could not open the vault/);
+    await rejects(openPayload({ identity, packet: tampered, passphrase, kemSecretKey: kem.secretKey }), WrongPassphraseError);
   }
 });
 
@@ -61,7 +62,13 @@ test('rejects unknown packet versions', async () => {
   const kem = await kemFor(1);
   const packet = await sealPayload({ identity, plaintext, passphrase, kemPublicKey: kem.publicKey });
   packet[0] = 2;
-  await rejects(openPayload({ identity, packet, passphrase, kemSecretKey: kem.secretKey }), /Unsupported vault file/);
+  await rejects(openPayload({ identity, packet, passphrase, kemSecretKey: kem.secretKey }), CorruptPacketError);
+});
+
+test('reports a truncated packet as corrupt, not as a wrong passphrase', async () => {
+  const kem = await kemFor(1);
+  const packet = await sealPayload({ identity, plaintext, passphrase, kemPublicKey: kem.publicKey });
+  await rejects(openPayload({ identity, packet: packet.slice(0, 100), passphrase, kemSecretKey: kem.secretKey }), CorruptPacketError);
 });
 
 test('derives the KEM key pair from the same root deterministically', async () => {

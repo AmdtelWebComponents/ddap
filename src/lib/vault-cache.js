@@ -1,4 +1,4 @@
-// Local copy of the encrypted vault payload. It never holds IPNS keys, passphrases, or plaintext.
+// Local copy of the encrypted vault payload. It never holds Nostr secret keys, passphrases, or plaintext.
 const DB_VERSION = 1;
 const STORE_NAME = 'vaults';
 
@@ -10,6 +10,9 @@ export function createMemoryVaultCache() {
     },
     async put(name, entry) {
       entries.set(name, structuredClone(entry));
+    },
+    async delete(name) {
+      entries.delete(name);
     },
   };
 }
@@ -41,6 +44,9 @@ export function createIndexedDbVaultCache({ dbName = 'closeby-vault-cache', idb 
     },
     async put(name, entry) {
       await run('readwrite', (store) => store.put(entry, name));
+    },
+    async delete(name) {
+      await run('readwrite', (store) => store.delete(name));
     },
   };
 }

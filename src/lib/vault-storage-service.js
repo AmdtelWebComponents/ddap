@@ -1,21 +1,21 @@
 // Encrypts vault payloads to IPFS and points a signed Nostr event at them; resolves the reverse path.
 import { bech32FromAddress, bytesFromHex, challengePayloadHex, verifyChallengeSignature } from './cardano-auth.js';
 import { decodeCbor } from './cbor.js';
-import { utf8 } from './bytes.js';
-import { buildPointerEvent } from './nostr-pointer.js';
+import { utf8, wipe } from './bytes.js';
+import { buildPointerEvent, buildTombstoneEvent } from './nostr-pointer.js';
 import { deriveKemKeyPair, openPayload, sealPayload } from './pq-vault.js';
 import { createMemoryVaultCache } from './vault-cache.js';
-import { deriveNostrKeys, deriveVaultRoot } from './vault-keys.js';
-import { MIN_PASSPHRASE_LENGTH } from './vault-crypto.js';
+import { deriveNostrKeys, deriveVaultRoot, vaultKeyMessage } from './vault-keys.js';
 import {
   VaultDataNotFoundError,
   VaultNotFoundError,
   VaultPublishError,
   VaultUnavailableError,
+  WrongPassphraseError,
 } from './vault-errors.js';
 
+export const MIN_PASSPHRASE_LENGTH = 12;
 const PLAINTEXT_SCHEMA = 1;
-const KEY_MESSAGE_TITLE = 'Closeby vault key v1';
 const COSE_SIGNATURE_INDEX = 3;
 const DEFAULT_RETRY_DELAYS_MS = [500, 1000, 2000];
 const TRANSIENT_ERRORS = [VaultNotFoundError, VaultDataNotFoundError, VaultUnavailableError];
@@ -28,13 +28,14 @@ export class VaultStorageService {
   #now;
   #retryDelaysMs;
   #keys = new Map();
+  #destroyed = false;
 
   /**
    * @param {{
    *   signer: { signData(address: string, payloadHex: string): Promise<{ signature: string, key: string }> },
    *   pointers: ReturnType<import('./nostr-pointer.js').createNostrPointerStore>,
    *   ipfs: ReturnType<import('./ipfs-transport.js').createIpfsStore>,
-   *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void> },
+   *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void>, delete(key: string): Promise<void> },
    *   now?: () => number,
    *   retryDelaysMs?: number[],
    * }} options
@@ -57,11 +58,12 @@ export class VaultStorageService {
 
   /**
    * @param {unknown} vault @param {string} walletAddress hex address @param {string} passphrase
+   * @param {{ force?: boolean }} [options] force skips the remote check; only after the user accepts overwriting.
    */
-  async encryptAndPublish(vault, walletAddress, passphrase) {
+  async encryptAndPublish(vault, walletAddress, passphrase, { force = false } = {}) {
     assertPassphrase(passphrase);
     const keys = await this.#keysFor(walletAddress);
-    const remoteRevision = await this.#remoteRevision(keys, passphrase);
+    const remoteRevision = force ? 0 : await this.#remoteRevision(keys, passphrase);
     const cached = await this.#cache.get(keys.publicKey);
     const revision = Math.max(remoteRevision, cached?.revision ?? 0) + 1;
     const updatedAt = new Date(this.#now()).toISOString();
@@ -73,37 +75,85 @@ export class VaultStorageService {
       kemPublicKey: keys.kem.publicKey,
     });
     const cid = await this.#ipfs.add(packet);
+    const createdAt = Math.floor(this.#now() / 1000);
+    const event = buildPointerEvent({ cid, secretKey: keys.secretKey, createdAt });
     // Stored locally before the relay write so a failed publish keeps the encrypted copy.
-    await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, pending: true });
+    await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, createdAt, pending: true, force });
 
-    const event = buildPointerEvent({ cid, secretKey: keys.secretKey, createdAt: Math.floor(this.#now() / 1000) });
     await this.#pointers.publishPointer(event);
-    await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, pending: false });
+    await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, createdAt, pending: false, force: false });
     return { npub: keys.publicKey, cid, revision, updatedAt, eventId: event.id };
+  }
+
+  /**
+   * Replaces the Nostr pointer with a tombstone, clears the local copy, and locks. IPFS unpin is best-effort.
+   * @param {string} walletAddress hex address
+   */
+  async deleteVault(walletAddress) {
+    const keys = await this.#keysFor(walletAddress);
+    const cached = await this.#cache.get(keys.publicKey);
+    const latest = await this.#pointers.fetchLatestPointer(keys.publicKey).catch(() => null);
+    const event = buildTombstoneEvent({ secretKey: keys.secretKey, createdAt: Math.floor(this.#now() / 1000) });
+    await this.#pointers.publishPointer(event);
+    await this.#cache.delete(keys.publicKey);
+    const cid = latest?.cid ?? cached?.cid;
+    try {
+      if (cid) await this.#ipfs.unpin?.(cid);
+    } catch {
+      // Best-effort: a failed unpin does not undo the deletion.
+    }
+    await this.destroy();
+  }
+
+  /**
+   * Reports whether a live pointer exists for this address. Throws VaultUnavailableError when relays are unreachable.
+   * @param {string} walletAddress hex address
+   */
+  async hasVault(walletAddress, { onStep } = {}) {
+    const keys = await this.#step(onStep, 'keys', () => this.#keysFor(walletAddress));
+    const pointer = await this.#latestPointer(keys, onStep);
+    return Boolean(pointer && !pointer.deleted);
   }
 
   /**
    * Finds the wallet's latest pointer, fetches and decrypts it, and falls back to the local copy (untrusted) when the network fails.
    * @param {string} walletAddress hex address @param {string} passphrase
    */
-  async resolveAndDecrypt(walletAddress, passphrase) {
+  async resolveAndDecrypt(walletAddress, passphrase, { onStep } = {}) {
     assertPassphrase(passphrase);
-    const keys = await this.#keysFor(walletAddress);
+    const keys = await this.#step(onStep, 'keys', () => this.#keysFor(walletAddress));
     const cached = await this.#cache.get(keys.publicKey);
 
     let pointer;
-    let packet;
     try {
-      pointer = await this.#retry(() => this.#pointers.fetchLatestPointer(keys.publicKey));
-      packet = await this.#retry(() => this.#ipfs.fetchBytes(pointer.cid));
+      pointer = await this.#latestPointer(keys, onStep, { retry: true });
     } catch (error) {
       if (!cached || !TRANSIENT_ERRORS.some((ErrorType) => error instanceof ErrorType)) throw error;
-      const local = await this.#openPacket(cached.packet, keys, passphrase);
-      return { ...local, source: 'local-cache', trusted: false, notice: 'Showing a local copy that the network could not confirm.' };
+      return this.#localFallback(cached, keys, passphrase);
+    }
+    if (pointer?.deleted) {
+      // A tombstone means the vault was deleted. Only an unpublished local write survives it.
+      if (cached?.pending) return this.#localFallback(cached, keys, passphrase);
+      await this.#cache.delete(keys.publicKey);
+      throw new VaultNotFoundError('This vault was deleted.');
+    }
+    if (!pointer) {
+      // No pointer was ever published. A device copy is shown untrusted; otherwise there is no vault.
+      if (!cached) throw new VaultNotFoundError();
+      return this.#localFallback(cached, keys, passphrase);
     }
 
-    const remote = await this.#openPacket(packet, keys, passphrase);
-    if (cached && cached.revision > remote.revision) {
+    let packet;
+    try {
+      packet = await this.#step(onStep, 'blob', () => this.#retry(() => this.#ipfs.fetchBytes(pointer.cid)));
+    } catch (error) {
+      if (!cached || !TRANSIENT_ERRORS.some((ErrorType) => error instanceof ErrorType)) throw error;
+      return this.#localFallback(cached, keys, passphrase);
+    }
+
+    const remote = await this.#step(onStep, 'decrypt', () => this.#openPacket(packet, keys, passphrase));
+    const remoteVersion = { revision: remote.revision, createdAt: pointer.createdAt };
+    if (cached && compareVersions(cached, remoteVersion) > 0) {
       const local = await this.#openPacket(cached.packet, keys, passphrase);
       return {
         ...local,
@@ -112,27 +162,181 @@ export class VaultStorageService {
         notice: 'The network copy is older than this device. Showing the newer local copy until it propagates.',
       };
     }
-    if (!cached || cached.revision < remote.revision) {
-      await this.#cache.put(keys.publicKey, { cid: pointer.cid, packet, revision: remote.revision, updatedAt: remote.updatedAt, pending: false });
+    if (!cached || compareVersions(cached, remoteVersion) < 0) {
+      await this.#cache.put(keys.publicKey, { cid: pointer.cid, packet, revision: remote.revision, updatedAt: remote.updatedAt, createdAt: pointer.createdAt, pending: false });
     }
     return { ...remote, cid: pointer.cid, source: 'nostr-ipfs', trusted: true };
   }
 
-  /** Returns the published revision, or 0 when no pointer exists. Refuses to overwrite a vault this passphrase cannot open. */
-  async #remoteRevision(keys, passphrase) {
+  /** @param {{ packet: Uint8Array }} cached */
+  async #localFallback(cached, keys, passphrase) {
+    const local = await this.#openPacket(cached.packet, keys, passphrase);
+    return { ...local, source: 'local-cache', trusted: false, notice: 'Showing a local copy that the network could not confirm.' };
+  }
+
+  /**
+   * Opens the local copy with no network access. Returns null when this device has none.
+   * @param {string} walletAddress hex address @param {string} passphrase @param {{ onStep?: Function }} [options]
+   */
+  async readLocal(walletAddress, passphrase, { onStep } = {}) {
+    assertPassphrase(passphrase);
+    const keys = await this.#step(onStep, 'keys', () => this.#keysFor(walletAddress));
+    return this.#step(onStep, 'local', async () => {
+      const cached = await this.#cache.get(keys.publicKey);
+      if (!cached) return null;
+      const local = await this.#openPacket(cached.packet, keys, passphrase);
+      return { ...local, ...localFields(cached), source: 'local-cache', trusted: false };
+    });
+  }
+
+  /**
+   * Compares the relay pointer with the local copy. Adopts newer network data and publishes only a forced local write.
+   * @param {string} walletAddress hex address @param {string} passphrase @param {{ onStep?: Function }} [options]
+   * @returns {Promise<{ state: 'synced' | 'remote-newer' | 'local-ahead' | 'local-only' | 'unreadable' | 'tombstoned' | 'none', vault?: unknown, cid?: string, revision?: number, updatedAt?: string, pending?: boolean, published?: boolean }>}
+   */
+  async reconcile(walletAddress, passphrase, { onStep } = {}) {
+    assertPassphrase(passphrase);
+    const keys = await this.#step(onStep, 'keys', () => this.#keysFor(walletAddress));
+    const cached = await this.#cache.get(keys.publicKey);
+
+    if (cached?.pending && cached.force) return this.#publishForced(keys, cached);
+
     let pointer;
     try {
-      pointer = await this.#pointers.fetchLatestPointer(keys.publicKey);
+      pointer = await this.#latestPointer(keys, onStep, { retry: true });
     } catch (error) {
-      if (error instanceof VaultNotFoundError) return 0;
+      if (!cached || !(error instanceof VaultUnavailableError)) throw error;
+      return { state: 'local-only', ...localFields(cached) };
+    }
+    if (pointer?.deleted) {
+      if (cached?.pending) return { state: 'local-only', ...localFields(cached) };
+      await this.#cache.delete(keys.publicKey);
+      return { state: 'tombstoned' };
+    }
+    if (!pointer) {
+      // No pointer was ever published. Keep a device copy rather than treating the relay as a deletion.
+      if (!cached) return { state: 'none' };
+      return { state: 'local-only', ...localFields(cached) };
+    }
+
+    let packet;
+    try {
+      packet = await this.#step(onStep, 'blob', () => this.#retry(() => this.#ipfs.fetchBytes(pointer.cid)));
+    } catch (error) {
+      if (!cached || !TRANSIENT_ERRORS.some((ErrorType) => error instanceof ErrorType)) throw error;
+      return { state: 'local-only', ...localFields(cached) };
+    }
+    let remote;
+    try {
+      remote = await this.#step(onStep, 'decrypt', () => this.#openPacket(packet, keys, passphrase));
+    } catch (error) {
+      if (!cached) throw error;
+      return { state: 'unreadable', ...localFields(cached) };
+    }
+    const remoteFields = { cid: pointer.cid, revision: remote.revision, updatedAt: remote.updatedAt };
+    const remoteVersion = { revision: remote.revision, createdAt: pointer.createdAt };
+
+    if (cached?.pending) {
+      if (cached.cid === pointer.cid) {
+        await this.#cache.put(keys.publicKey, { ...cached, pending: false });
+        return { state: 'synced', vault: remote.vault, ...remoteFields };
+      }
+      if (compareVersions(cached, remoteVersion) > 0) return { state: 'local-ahead', ...localFields(cached) };
+      return { state: 'local-only', ...localFields(cached) };
+    }
+    if (cached && compareVersions(cached, remoteVersion) > 0) return { state: 'local-ahead', ...localFields(cached) };
+    await this.#cache.put(keys.publicKey, { cid: pointer.cid, packet, revision: remote.revision, updatedAt: remote.updatedAt, createdAt: pointer.createdAt, pending: false });
+    const state = cached && compareVersions(cached, remoteVersion) < 0 ? 'remote-newer' : 'synced';
+    return { state, vault: remote.vault, ...remoteFields };
+  }
+
+  /**
+   * Publishes a device-only change once the network copy is confirmed older. Other states are returned unchanged.
+   * @param {string} walletAddress hex address @param {string} passphrase @param {unknown} vault
+   */
+  async publishPending(walletAddress, passphrase, vault) {
+    const result = await this.reconcile(walletAddress, passphrase);
+    if (result.state !== 'local-ahead') return result;
+    const published = await this.encryptAndPublish(vault, walletAddress, passphrase);
+    return { state: 'synced', published: true, pending: false, cid: published.cid, revision: published.revision, updatedAt: published.updatedAt };
+  }
+
+  /** Publishes a forced local write. Falls back to local-only when relays are unreachable. */
+  async #publishForced(keys, cached) {
+    try {
+      await this.#publishCached(keys, cached);
+      return { state: 'synced', ...localFields({ ...cached, pending: false }), published: true };
+    } catch (error) {
+      if (error instanceof VaultUnavailableError) {
+        return { state: 'local-only', ...localFields(cached) };
+      }
       throw error;
     }
+  }
+
+  /** @param {{ secretKey: Uint8Array }} keys @param {{ cid: string }} cached */
+  async #publishCached(keys, cached) {
+    const createdAt = Math.floor(this.#now() / 1000);
+    const event = buildPointerEvent({ cid: cached.cid, secretKey: keys.secretKey, createdAt });
+    await this.#pointers.publishPointer(event);
+    await this.#cache.put(keys.publicKey, { ...cached, createdAt, pending: false, force: false });
+  }
+
+  /**
+   * Reads the latest pointer. Resolves to null when none exists; emits the pointer step state.
+   * @param {{ publicKey: string }} keys @param {Function | undefined} onStep @param {{ retry?: boolean }} [options]
+   */
+  async #latestPointer(keys, onStep, { retry = false } = {}) {
+    onStep?.('pointer', 'pending');
+    const fetch = async () => {
+      const pointer = await this.#pointers.fetchLatestPointer(keys.publicKey);
+      // A missing pointer is retried like a transient lookup, because relays may not have it yet.
+      if (!pointer) throw new VaultNotFoundError();
+      return pointer;
+    };
+    try {
+      const pointer = await (retry ? this.#retry(fetch) : fetch());
+      onStep?.('pointer', 'success');
+      return pointer;
+    } catch (error) {
+      if (error instanceof VaultNotFoundError) {
+        onStep?.('pointer', 'success');
+        return null;
+      }
+      onStep?.('pointer', 'error');
+      throw error;
+    }
+  }
+
+  /** @template T @param {Function | undefined} onStep @param {string} id @param {() => Promise<T>} task */
+  async #step(onStep, id, task) {
+    onStep?.(id, 'pending');
+    try {
+      const result = await task();
+      onStep?.(id, 'success');
+      return result;
+    } catch (error) {
+      onStep?.(id, 'error');
+      throw error;
+    }
+  }
+
+  /**
+   * Returns the published revision, or 0 when no pointer or a tombstone exists.
+   * Refuses to overwrite a vault this passphrase cannot open; other errors surface unchanged.
+   */
+  async #remoteRevision(keys, passphrase) {
+    const pointer = await this.#pointers.fetchLatestPointer(keys.publicKey);
+    if (!pointer || pointer.deleted) return 0;
     // A missing pointer target is not treated as empty; overwriting could lose the vault during a gateway outage.
     const packet = await this.#ipfs.fetchBytes(pointer.cid);
     try {
       return (await this.#openPacket(packet, keys, passphrase)).revision;
-    } catch {
-      throw new VaultPublishError('This wallet already has a vault that this passphrase cannot open. Use the original passphrase.');
+    } catch (error) {
+      if (error instanceof WrongPassphraseError) {
+        throw new VaultPublishError('This wallet already has a vault that this passphrase cannot open. Use the original passphrase.');
+      }
+      throw error;
     }
   }
 
@@ -164,12 +368,31 @@ export class VaultStorageService {
     }
   }
 
+  /** Zeroes in-memory key material. Operations already holding keys finish with them; the next call re-derives. */
+  async lock() {
+    const pending = [...this.#keys.values()];
+    this.#keys.clear();
+    for (const promise of pending) {
+      const keys = await promise.catch(() => null);
+      if (keys) wipe(keys.secretKey, keys.kem.secretKey);
+    }
+  }
+
+  /** Locks and rejects all later operations on this instance. */
+  async destroy() {
+    this.#destroyed = true;
+    await this.lock();
+  }
+
   /** @param {string} walletAddress */
   #keysFor(walletAddress) {
+    if (this.#destroyed) throw new Error('This vault session has been destroyed.');
     if (!this.#keys.has(walletAddress)) {
       const pending = this.#deriveKeys(walletAddress);
       this.#keys.set(walletAddress, pending);
-      pending.catch(() => this.#keys.delete(walletAddress));
+      pending.catch(() => {
+        if (this.#keys.get(walletAddress) === pending) this.#keys.delete(walletAddress);
+      });
     }
     return this.#keys.get(walletAddress);
   }
@@ -177,14 +400,35 @@ export class VaultStorageService {
   /** @param {string} walletAddress */
   async #deriveKeys(walletAddress) {
     const bech32 = bech32FromAddress(walletAddress);
-    const message = `${KEY_MESSAGE_TITLE}\nAddress: ${bech32}`;
+    const message = vaultKeyMessage(bech32);
     const signature = await this.#signer.signData(bech32, challengePayloadHex(message));
     verifyChallengeSignature({ address: walletAddress, message, expiresAt: Infinity, signature });
     const walletSignature = decodeCbor(bytesFromHex(signature.signature))[COSE_SIGNATURE_INDEX];
     const root = await deriveVaultRoot(walletSignature);
-    const nostr = await deriveNostrKeys(root);
-    return { secretKey: nostr.secretKey, publicKey: nostr.publicKey, kem: await deriveKemKeyPair(root) };
+    wipe(walletSignature);
+    try {
+      const nostr = await deriveNostrKeys(root);
+      const kem = await deriveKemKeyPair(root);
+      return { secretKey: nostr.secretKey, publicKey: nostr.publicKey, kem };
+    } finally {
+      wipe(root);
+    }
   }
+}
+
+/**
+ * Orders two versions of one vault. Positive when the first is newer.
+ * The sealed revision decides. The Nostr pointer time breaks a tie between devices that wrote the same revision.
+ * @param {{ revision: number, createdAt?: number }} local @param {{ revision: number, createdAt?: number }} remote
+ */
+function compareVersions(local, remote) {
+  if (local.revision !== remote.revision) return local.revision - remote.revision;
+  return (local.createdAt ?? 0) - (remote.createdAt ?? 0);
+}
+
+/** @param {{ cid: string, revision: number, updatedAt: string, pending?: boolean }} cached */
+function localFields(cached) {
+  return { cid: cached.cid, revision: cached.revision, updatedAt: cached.updatedAt, pending: Boolean(cached.pending) };
 }
 
 /** @param {unknown} passphrase */

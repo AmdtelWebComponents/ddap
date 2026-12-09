@@ -35,9 +35,6 @@ importers:
       lucide:
         specifier: ^1.84.0
         version: 1.84.0
-      multiformats:
-        specifier: ^14.0.8
-        version: 14.0.8
       nostr-tools:
         specifier: ^2.26.1
         version: 2.26.1

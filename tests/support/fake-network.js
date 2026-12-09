@@ -15,9 +15,18 @@ export function createFakeNetwork() {
       if (offline) throw new Error('offline');
       return {};
     },
-    async querySync(_relays, filter) {
-      return events.filter((event) => event.kind === filter.kinds[0]
-        && event.tags.some(([name, value]) => name === 'd' && filter['#d'].includes(value)));
+    subscribeMany(_relays, filter, params) {
+      setTimeout(() => {
+        if (offline) {
+          params.onclose?.('offline');
+          return;
+        }
+        events.filter((event) => event.kind === filter.kinds[0]
+          && event.tags.some(([name, value]) => name === 'd' && filter['#d'].includes(value)))
+          .forEach((event) => params.onevent?.(event));
+        params.oneose?.();
+      }, 0);
+      return { close() {} };
     },
     publish(_relays, event) {
       if (offline || rejectWrites) return [Promise.reject(new Error('rejected'))];

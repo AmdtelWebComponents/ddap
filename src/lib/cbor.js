@@ -79,7 +79,7 @@ function readSimple(info) {
   throw new Error('Unsupported CBOR simple value.');
 }
 
-// Encodes arrays, maps, safe integers, byte strings, and text strings (COSE and IPNS record data).
+// Encodes arrays, maps, safe integers, byte strings, and text strings (COSE and pointer record data).
 export function encodeCbor(value) {
   const parts = [];
   encodeInto(value, parts);

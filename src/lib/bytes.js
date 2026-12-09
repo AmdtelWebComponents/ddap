@@ -32,3 +32,8 @@ export function fromBase64(value) {
   if (typeof value !== 'string') throw new Error('Unsupported vault file.');
   return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 }
+
+/** Zeroes buffers in place; JavaScript cannot erase copies made by GC or library internals. @param {(Uint8Array | undefined)[]} arrays */
+export function wipe(...arrays) {
+  for (const array of arrays) array?.fill(0);
+}

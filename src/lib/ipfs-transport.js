@@ -1,14 +1,16 @@
 import { create } from 'ipfs-http-client';
+import { IPFS_API_URL, IPFS_GATEWAY_URL } from './config.js';
 import { VaultDataNotFoundError, VaultPublishError } from './vault-errors.js';
 
-export const DEFAULT_GATEWAY = 'https://ipfs.io';
+// Public gateways are read-only; uploads need an operator-run Kubo API (PUBLIC_IPFS_API_URL).
+export const DEFAULT_GATEWAY = IPFS_GATEWAY_URL;
 
 /**
  * Writes go through an operator-run Kubo API; public gateways are read-only.
  * @param {{ apiUrl?: string, gateway?: string, client?: { add: Function }, fetchFn?: typeof fetch }} [options]
  */
 export function createIpfsStore({
-  apiUrl,
+  apiUrl = IPFS_API_URL,
   gateway = DEFAULT_GATEWAY,
   client = apiUrl ? create({ url: apiUrl }) : null,
   fetchFn = fetch,
@@ -34,6 +36,11 @@ export function createIpfsStore({
       }
       if (!response.ok) throw new VaultDataNotFoundError();
       return new Uint8Array(await response.arrayBuffer());
+    },
+    /** @param {string} cid Removes only this node's pin; other nodes may still hold the block. */
+    async unpin(cid) {
+      if (!client) return;
+      await client.pin.rm(cid);
     },
   };
 }

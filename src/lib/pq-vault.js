@@ -2,6 +2,7 @@
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { concatBytes, randomBytes, utf8 } from './bytes.js';
 import { hkdfSha256, pbkdf2Sha512 } from './kdf.js';
+import { CorruptPacketError, WrongPassphraseError } from './vault-errors.js';
 
 export const PACKET_VERSION = 1;
 // OWASP guidance for PBKDF2-HMAC-SHA512.
@@ -10,9 +11,8 @@ const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const KEM_CIPHERTEXT_BYTES = ml_kem768.lengths.cipherText;
 const HEADER_BYTES = 1 + SALT_BYTES + KEM_CIPHERTEXT_BYTES + IV_BYTES;
-const KEM_SEED_INFO = 'closeby/ml-kem-768/v1';
-const CONTENT_KEY_INFO = 'closeby/vault-content-key/v1';
-const OPEN_FAILED = 'Could not open the vault. Check the passphrase and the wallet address.';
+const KEM_SEED_INFO = 'closeby/ml-kem-768/v2';
+const CONTENT_KEY_INFO = 'closeby/vault-content-key/v2';
 
 /**
  * Derives the ML-KEM-768 key pair from the vault root, so any device with the wallet can recover it.
@@ -45,13 +45,15 @@ export async function sealPayload({ identity, plaintext, passphrase, kemPublicKe
 }
 
 /**
- * Opens a sealed packet. Wrong keys, passphrases, identities, or tampering all fail with one generic error.
+ * Opens a sealed packet.
+ * Throws CorruptPacketError when the header or version is invalid. Throws WrongPassphraseError when the
+ * AES-GCM tag fails, which covers wrong keys, passphrases, identities, and altered ciphertext.
  * @param {{ identity: string, packet: Uint8Array, passphrase: string, kemSecretKey: Uint8Array }} input
  * @returns {Promise<Uint8Array>}
  */
 export async function openPayload({ identity, packet, passphrase, kemSecretKey }) {
   if (!(packet instanceof Uint8Array) || packet.length <= HEADER_BYTES || packet[0] !== PACKET_VERSION) {
-    throw new Error('Unsupported vault file.');
+    throw new CorruptPacketError();
   }
   const header = packet.subarray(0, HEADER_BYTES);
   const salt = header.subarray(1, 1 + SALT_BYTES);
@@ -67,7 +69,7 @@ export async function openPayload({ identity, packet, passphrase, kemSecretKey }
     );
     return new Uint8Array(plaintext);
   } catch {
-    throw new Error(OPEN_FAILED);
+    throw new WrongPassphraseError();
   }
 }
 
