@@ -4,16 +4,17 @@ A proposed mobile-first social network where people control their identity, prof
 
 ## Status
 
-This repository contains an early Astro, Lit, and Open Props prototype, not a working dating or social service. Phase 1 (app foundation) is complete. Phase 2 (wallet and local vault) is implemented on `phase/02-wallet-vault` and is not yet pushed or merged:
+This repository contains an early Astro, Lit, and Open Props prototype, not a working dating or social service. Phases 1 and 2 are merged into `main`. Phase 3 (`phase/03-pq-ipns-vault`, pushed for review) replaces the local-only vault with a Nostr + IPFS vault:
 
 - Cardano wallet sign-in through CIP-30 `signData` with a CIP-8 challenge, on mainnet and testnet. Signing is off-chain only; no transactions are sent. Verification is local only.
-- Profile fields (display name, avatar URL, bio) stored in an encrypted local vault, one per wallet address, with passphrase unlock, lock, and `.enc` export and restore.
+- Profile fields (display name, avatar URL, bio) in a passphrase-encrypted vault, one per wallet address. Contents are encrypted with ML-KEM-768 and AES-GCM before they leave the browser, stored on IPFS, and pointed to by a signed Nostr event. A device cache in IndexedDB allows unlock without a network; the network is checked in the background.
+- The wallet view shows the connected wallet's name and a shortened vault address. The full address appears on hover or focus, with a copy button. A connection checklist shows each stage and opens when work is in progress or has failed.
 
-The app is serverless and static; nothing is sent to an operator. Not implemented: replay protection, discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
+The app has no application server. Vault writes go to the Kubo node you configure, and reads go through the configured IPFS gateway and Nostr relays, which can observe request metadata. Not implemented: replay protection, discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
 
 Manually tested wallets: Lace, Nufi, Eternl, and Brave. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
 
-The initial direction is an invite-only prototype with a local encrypted vault and Cardano wallet authentication. Public discovery and real-user testing are gated on privacy, recovery, abuse-prevention, and security decisions. Decentralized does not mean serverless: discovery, offline delivery, signaling, and relay services may still be necessary.
+The initial direction is an invite-only prototype with an encrypted vault and Cardano wallet authentication. Public discovery and real-user testing are gated on privacy, recovery, abuse-prevention, and security decisions. Decentralized does not mean serverless: discovery, offline delivery, signaling, and relay services may still be necessary.
 
 ## Development
 
@@ -28,6 +29,16 @@ pnpm preview
 ```
 
 The development server normally runs at `http://localhost:4321`. `pnpm test` runs the focused Node tests; there is currently no lint script.
+
+### Vault configuration
+
+Create a `.env` file in the project root (it is gitignored). All keys are optional:
+
+- `PUBLIC_IPFS_API_URL`: an operator-run Kubo API with write access. Required to publish a vault. Public gateways such as `https://ipfs.io` are read-only.
+- `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`).
+- `PUBLIC_NOSTR_RELAYS`: a comma-separated relay list that overrides the defaults in `src/lib/config.js`.
+
+Live checks against real relays and the configured Kubo node run with `pnpm run test:live`. They are not part of `pnpm test`.
 
 ### Background dev server
 
