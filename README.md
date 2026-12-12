@@ -38,6 +38,15 @@ Create a `.env` file in the project root (it is gitignored). All keys are option
 - `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`).
 - `PUBLIC_NOSTR_RELAYS`: a comma-separated relay list that overrides the defaults in `src/lib/config.js`.
 
+### Optional remote pinning
+
+After a vault is uploaded to Kubo, the app can ask a remote IPFS Pinning Service to pin the CID so it stays available when your node is offline. Enter the service's Pinning Service API endpoint and an access token in the vault panel. Free tiers exist at [Pinata](https://www.pinata.cloud/) and [Filebase](https://filebase.com/); copy the Pinning Service API endpoint from the provider's dashboard.
+
+- The endpoint and token are stored only in this browser's `localStorage` (key `closeby-pin-service`), never in the encrypted vault or the build. Any script running on this origin can read the token, so use a token limited to pinning, and remove it from the panel on shared devices.
+- The endpoint must be `https` and must not contain credentials, a query, or a fragment.
+- A pin failure does not block saving. The status message says when the CID is not pinned, and other devices may not be able to load the vault until it is pinned.
+- Deleting the vault asks the service to unpin the last CID. Copies may remain on other nodes.
+
 Live checks against real relays and the configured Kubo node run with `pnpm run test:live`. They are not part of `pnpm test`.
 
 ### Background dev server

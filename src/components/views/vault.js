@@ -56,8 +56,26 @@ export function renderVaultPanel(app) {
       ${app.vaultStatus === 'unlocked' ? syncSection(app) : nothing}
       ${app.notice ? html`<p class="copy-status" role="status">${app.notice}</p>` : nothing}
       ${app.error ? html`<p class="error" role="alert">${app.error}</p>` : nothing}
+      ${pinSection(app)}
       ${app.vaultStatus === 'locked' || app.vaultStatus === 'unlocked' ? deleteSection(app) : nothing}
     </section>`;
+}
+
+function pinSection(app) {
+  return html`
+    <details class="pin-settings">
+      <summary>Remote pinning (optional)</summary>
+      <p class="muted small">${app.pinHost ? html`Pinning to <strong>${app.pinHost}</strong>.` : 'Not set. Without a pinning service, only the IPFS node you upload to keeps the vault available for other devices.'}</p>
+      <p class="muted small">Pinning keeps your encrypted vault on a service so other devices can load it. Free tiers: <a href="https://pinata.cloud" rel="noopener">Pinata</a> and <a href="https://filebase.com" rel="noopener">Filebase</a>. Copy the IPFS Pinning Service API endpoint and a pin-only access token from your provider. The token stays in this browser and is never stored in your vault.</p>
+      <form class="vault-form" @submit=${app.savePinSettings}>
+        <label for="pin-endpoint">Pinning endpoint <span>https only</span></label>
+        <input id="pin-endpoint" name="endpoint" type="url" autocomplete="off" required placeholder="https://" />
+        <label for="pin-token">Access token</label>
+        <input id="pin-token" name="token" type="password" autocomplete="off" required />
+        <button class="button button-outline" type="submit" ?disabled=${app.busy}>Save pinning</button>
+      </form>
+      ${app.pinHost ? html`<button class="button button-plain" type="button" ?disabled=${app.busy} @click=${app.clearPinSettings}>Remove pinning</button>` : nothing}
+    </details>`;
 }
 
 function accountLabelForm(app) {

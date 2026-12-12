@@ -8,6 +8,8 @@ import { findCardanoWallets } from '../lib/wallet.js';
 import { bech32FromAddress, challengePayloadHex, createChallenge, verifyChallengeSignature } from '../lib/cardano-auth.js';
 import { createIpfsStore } from '../lib/ipfs-transport.js';
 import { createNostrPointerStore } from '../lib/nostr-pointer.js';
+import { createRemotePinner, describePinState } from '../lib/pinning-service.js';
+import { clearPinConfig, readPinConfig, writePinConfig } from '../lib/pin-settings.js';
 import { CorruptPacketError, VaultDataNotFoundError, VaultNotFoundError, VaultUnavailableError, WrongPassphraseError } from '../lib/vault-errors.js';
 import { createIndexedDbVaultCache, createMemoryVaultCache } from '../lib/vault-cache.js';
 import { describeVaultTrust } from '../lib/vault-trust.js';
@@ -22,6 +24,7 @@ const VAULT_DATA_SCHEMA = 1;
 const vaultCache = globalThis.indexedDB ? createIndexedDbVaultCache() : createMemoryVaultCache();
 const vaultPointers = createNostrPointerStore();
 const vaultIpfs = createIpfsStore();
+const vaultPinner = createRemotePinner();
 
 /** Converts a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
 function walletFailure(step) {
@@ -42,7 +45,7 @@ class ClosebyApp extends LitElement {
     syncState: { state: true }, pendingWrite: { state: true },
     busy: { state: true }, error: { state: true }, notice: { state: true },
     menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true },
-    accountLabel: { state: true }, avatarWarning: { state: true },
+    accountLabel: { state: true }, avatarWarning: { state: true }, pinHost: { state: true },
   };
 
   // Held in memory until lock, disconnect, or reload; JavaScript strings cannot be zeroed.
@@ -81,6 +84,8 @@ class ClosebyApp extends LitElement {
     this.steps = emptySteps();
     this.accountLabel = '';
     this.avatarWarning = '';
+    const pinConfig = readPinConfig();
+    this.pinHost = pinConfig ? new URL(pinConfig.endpoint).host : '';
   }
 
   createRenderRoot() { return this; }
@@ -168,8 +173,31 @@ class ClosebyApp extends LitElement {
       signer: { signData: (address, payloadHex) => api.signData(address, payloadHex).catch(walletFailure('Signing the vault key')) },
       pointers: vaultPointers,
       ipfs: vaultIpfs,
+      pinner: vaultPinner,
       cache: vaultCache,
     });
+  }
+
+  /** Saves the optional remote pinning endpoint and token on this device only. */
+  savePinSettings(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    try {
+      const saved = writePinConfig({ endpoint: data.get('endpoint'), token: data.get('token') });
+      this.pinHost = new URL(saved.endpoint).host;
+      form.reset();
+      this.error = '';
+      this.notice = 'Remote pinning saved on this device. It applies to the next publish.';
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Could not save remote pinning.';
+    }
+  }
+
+  clearPinSettings() {
+    clearPinConfig();
+    this.pinHost = '';
+    this.notice = 'Remote pinning removed from this device.';
   }
 
   saveAccountLabel(event) {
@@ -313,8 +341,8 @@ class ClosebyApp extends LitElement {
       const result = await this.vaultService.encryptAndPublish({ schema: VAULT_DATA_SCHEMA, profile }, this.identity, passphrase, { force });
       this.syncState = 'synced';
       this.pendingWrite = false;
-      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}.` };
-      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid}`);
+      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${describePinState(result.pin)}` };
+      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid} (pin: ${result.pin?.state})`);
     } catch (error) {
       // Only an unreachable network keeps the change on this device. Other failures (wrong passphrase, refused overwrite) surface.
       if (!(error instanceof VaultUnavailableError)) throw error;

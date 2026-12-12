@@ -66,6 +66,14 @@ All providers receive only client-encrypted, versioned data; they may still see 
 
 Cloud backups are private to the owner's provider account, not automatically readable by potential matches. Publish only approved profile projections via a separately designed delivery mechanism; never distribute provider OAuth tokens. A storage adapter should expose encrypted blob read/write/list/delete, provider authorization and explicit errors; versioning and conflict semantics must be defined before choosing an interface. Test migration, quota, provider outage, revoked authorization, and stale versions.
 
+### Remote pinning (phase 4 prototype)
+
+The vault may be pinned through an IPFS Pinning Service API (`POST {endpoint}/pins`, `GET {endpoint}/pins?cid=`, `DELETE {endpoint}/pins/{requestid}`, bearer auth). Config is device-local in `localStorage` under `closeby-pin-service` as `{endpoint, token}`; it is not in build-time `PUBLIC_*` values, which would ship the token to every client, and it is not in the encrypted vault. The endpoint must be `https` with no credentials, query, or fragment (`src/lib/pin-settings.js`).
+
+Flow: encrypt, then add the blob to Kubo, then pin the CID (`src/lib/pinning-service.js`), then publish the signed Nostr pointer. Pin failures never block the pointer; the result carries one of `not-configured`, `queued`, `pinned`, or `failed` with a message, and the UI reports that other devices may not resolve the CID. The write lock, revision counter, and tombstone rules are unchanged. Deleting the vault publishes the tombstone, then unpins the last CID on a best-effort basis.
+
+The pinning provider sees the CID, request timing, and the access token's account. It cannot read the vault contents. The token in `localStorage` is readable by any script on the origin, so tokens should be pin-only and revocable. Unpinning does not delete copies held by other nodes. This does not change discovery, identity, or consent rules.
+
 ## Discovery, messaging, and video
 
 **Discovery:** invite-only is the initial candidate. A later opt-in index can store a minimal discovery projection and route requests, but its operator and eligible users can observe whatever is published. Matching cannot be both globally searchable and completely invisible to every party. Require mutual consent before contact; avoid public wallet identifiers. Location is off by default and has a separate threat gate in [privacy and safety](privacy-safety.md).

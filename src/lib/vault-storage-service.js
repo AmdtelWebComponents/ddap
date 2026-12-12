@@ -24,6 +24,7 @@ export class VaultStorageService {
   #signer;
   #pointers;
   #ipfs;
+  #pinner;
   #cache;
   #now;
   #retryDelaysMs;
@@ -35,6 +36,7 @@ export class VaultStorageService {
    *   signer: { signData(address: string, payloadHex: string): Promise<{ signature: string, key: string }> },
    *   pointers: ReturnType<import('./nostr-pointer.js').createNostrPointerStore>,
    *   ipfs: ReturnType<import('./ipfs-transport.js').createIpfsStore>,
+   *   pinner?: { pin(cid: string): Promise<{ status: string } | null>, unpin(cid: string): Promise<void> },
    *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void>, delete(key: string): Promise<void> },
    *   now?: () => number,
    *   retryDelaysMs?: number[],
@@ -44,6 +46,7 @@ export class VaultStorageService {
     signer,
     pointers,
     ipfs,
+    pinner = null,
     cache = createMemoryVaultCache(),
     now = Date.now,
     retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
@@ -51,6 +54,7 @@ export class VaultStorageService {
     this.#signer = signer;
     this.#pointers = pointers;
     this.#ipfs = ipfs;
+    this.#pinner = pinner;
     this.#cache = cache;
     this.#now = now;
     this.#retryDelaysMs = retryDelaysMs;
@@ -75,6 +79,7 @@ export class VaultStorageService {
       kemPublicKey: keys.kem.publicKey,
     });
     const cid = await this.#ipfs.add(packet);
+    const pin = await this.#pinAfterUpload(cid);
     const createdAt = Math.floor(this.#now() / 1000);
     const event = buildPointerEvent({ cid, secretKey: keys.secretKey, createdAt });
     // Stored locally before the relay write so a failed publish keeps the encrypted copy.
@@ -82,7 +87,23 @@ export class VaultStorageService {
 
     await this.#pointers.publishPointer(event);
     await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, createdAt, pending: false, force: false });
-    return { npub: keys.publicKey, cid, revision, updatedAt, eventId: event.id };
+    return { npub: keys.publicKey, cid, revision, updatedAt, eventId: event.id, pin };
+  }
+
+  /**
+   * Asks the remote pinning service to keep the CID. Never throws: a failure is reported so the publish can continue.
+   * @param {string} cid
+   * @returns {Promise<{ state: 'not-configured' | 'queued' | 'pinned' | 'failed', message?: string }>}
+   */
+  async #pinAfterUpload(cid) {
+    if (!this.#pinner) return { state: 'not-configured' };
+    try {
+      const result = await this.#pinner.pin(cid);
+      if (!result) return { state: 'not-configured' };
+      return { state: result.status === 'pinned' ? 'pinned' : 'queued' };
+    } catch (error) {
+      return { state: 'failed', message: error instanceof Error ? error.message : 'Remote pinning failed.' };
+    }
   }
 
   /**
@@ -101,6 +122,11 @@ export class VaultStorageService {
       if (cid) await this.#ipfs.unpin?.(cid);
     } catch {
       // Best-effort: a failed unpin does not undo the deletion.
+    }
+    try {
+      if (cid) await this.#pinner?.unpin(cid);
+    } catch {
+      // Best-effort: a remote service that keeps the pin still leaves the tombstone in place.
     }
     await this.destroy();
   }
