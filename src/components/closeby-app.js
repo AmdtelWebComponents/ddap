@@ -3,16 +3,25 @@ import { renderHome } from "./views/home.js";
 import { renderProfileView } from "./views/profile.js";
 import { renderWalletFallback, renderWalletView } from "./views/wallet.js";
 import { LitElement } from 'lit';
-import { emptyProfile, normalizeProfile, profileFromForm } from '../lib/profile.js';
+import { avatarSizeWarning, emptyProfile, normalizeProfile, profileFromForm } from '../lib/profile.js';
 import { findCardanoWallets } from '../lib/wallet.js';
 import { bech32FromAddress, challengePayloadHex, createChallenge, verifyChallengeSignature } from '../lib/cardano-auth.js';
-import { MIN_PASSPHRASE_LENGTH, createVaultSession, openVault, sealVault } from '../lib/vault-crypto.js';
-import { createVaultStore } from '../lib/vault-store.js';
+import { createIpfsStore } from '../lib/ipfs-transport.js';
+import { createNostrPointerStore } from '../lib/nostr-pointer.js';
+import { CorruptPacketError, VaultDataNotFoundError, VaultNotFoundError, VaultUnavailableError, WrongPassphraseError } from '../lib/vault-errors.js';
+import { createIndexedDbVaultCache, createMemoryVaultCache } from '../lib/vault-cache.js';
+import { describeVaultTrust } from '../lib/vault-trust.js';
+import { canWriteAnyway, writeBlockedReason, WRITE_ANYWAY_PHRASE } from '../lib/vault-sync.js';
+import { MIN_PASSPHRASE_LENGTH, VaultStorageService } from '../lib/vault-storage-service.js';
+import { emptySteps, failPendingSteps, setStep } from '../lib/connect-steps.js';
+import { readAccountLabel, writeAccountLabel } from '../lib/account-label.js';
 
 const VAULT_DATA_SCHEMA = 1;
-const MAX_VAULT_FILE_BYTES = 1_000_000;
 
-const vaultStore = createVaultStore(window.localStorage);
+// Shared transports; the per-wallet VaultStorageService is created on connect.
+const vaultCache = globalThis.indexedDB ? createIndexedDbVaultCache() : createMemoryVaultCache();
+const vaultPointers = createNostrPointerStore();
+const vaultIpfs = createIpfsStore();
 
 /** Converts a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
 function walletFailure(step) {
@@ -28,9 +37,23 @@ class ClosebyApp extends LitElement {
   static properties = {
     view: { state: true }, profile: { state: true }, saved: { state: true },
     wallets: { state: true }, connectedWallet: { state: true }, network: { state: true },
-    identity: { state: true }, vaultStatus: { state: true }, verification: { state: true },
+    identity: { state: true }, vaultStatus: { state: true }, vaultTrust: { state: true },
+    verification: { state: true },
+    syncState: { state: true }, pendingWrite: { state: true },
     busy: { state: true }, error: { state: true }, notice: { state: true },
-    menuOpen: { state: true }, copyMessage: { state: true },
+    menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true },
+    accountLabel: { state: true }, avatarWarning: { state: true },
+  };
+
+  // Held in memory until lock, disconnect, or reload; JavaScript strings cannot be zeroed.
+  #passphrase = '';
+  #walletApi = null;
+  #avatarCheck = 0;
+  // Bumped on lock or new sync so stale background results are ignored.
+  #syncToken = 0;
+  // Records each connect or unlock stage; the checklist view reads these.
+  #onStep = (id, status) => {
+    this.steps = setStep(this.steps, id, status);
   };
 
   constructor() {
@@ -42,16 +65,22 @@ class ClosebyApp extends LitElement {
     this.connectedWallet = '';
     this.network = null;
     this.identity = '';
-    // none: no wallet connected; create: no stored vault; locked: stored vault; unlocked: session key in memory.
+    // none: no wallet connected; locked: connected, vault not open; create: no vault found; unlocked: profile in memory.
     this.vaultStatus = 'none';
+    this.vaultTrust = null;
+    this.vaultService = null;
     this.verification = '';
     this.busy = false;
     this.error = '';
     this.notice = '';
     this.menuOpen = false;
     this.copyMessage = '';
-    // The derived key lives only in memory and is discarded on lock, disconnect, or reload.
-    this.vaultSession = null;
+    // none | checking | synced | local-only | unreadable; pendingWrite means a change awaits publishing.
+    this.syncState = 'none';
+    this.pendingWrite = false;
+    this.steps = emptySteps();
+    this.accountLabel = '';
+    this.avatarWarning = '';
   }
 
   createRenderRoot() { return this; }
@@ -61,6 +90,7 @@ class ClosebyApp extends LitElement {
     this.menuOpen = false;
     this.error = '';
     if (view === 'wallet') this.findWallets();
+    if (view === 'profile') this.checkAvatar(this.profile.avatarUrl);
     window.scrollTo({ top: 0 });
   }
 
@@ -68,22 +98,60 @@ class ClosebyApp extends LitElement {
     this.wallets = findCardanoWallets(window.cardano);
   }
 
+  /** Loads an https avatar in the browser to read its size; advisory only, never blocks saving. */
+  checkAvatar(url) {
+    const check = ++this.#avatarCheck;
+    this.avatarWarning = '';
+    if (!url.startsWith('https://')) return;
+    const image = new Image();
+    image.onload = () => {
+      if (check === this.#avatarCheck) this.avatarWarning = avatarSizeWarning(image.naturalWidth, image.naturalHeight) ?? '';
+    };
+    image.onerror = () => {
+      if (check === this.#avatarCheck) this.avatarWarning = 'Could not load this image. Check the address.';
+    };
+    image.src = url;
+  }
+
   async connect(wallet) {
     if (this.busy) return;
+    this.steps = emptySteps();
     await this.withBusy(async () => {
+      this.#onStep('wallet', 'pending');
       const api = await wallet.provider.enable().catch(walletFailure('Enabling the wallet'));
       const network = await api.getNetworkId().catch(walletFailure('Reading the network'));
       const addresses = await api.getUsedAddresses().catch(walletFailure('Reading wallet addresses'));
       const address = addresses[0] ?? (await api.getChangeAddress().catch(walletFailure('Reading wallet addresses')));
-      await this.authenticate(api, address);
+      this.#onStep('wallet', 'success');
 
+      this.#onStep('sign-in', 'pending');
+      await this.authenticate(api, address);
+      this.#onStep('sign-in', 'success');
+
+      await this.endVaultSession();
+      this.#walletApi = api;
+      this.vaultService = this.createVaultService(api);
+      const vaultStatus = await this.probeVaultStatus(this.vaultService, address);
       this.identity = address;
+      this.accountLabel = readAccountLabel(address);
       this.connectedWallet = wallet.name;
       this.network = network;
-      this.lockVault();
-      this.vaultStatus = (await vaultStore.load(address)) ? 'locked' : 'create';
+      this.vaultStatus = vaultStatus;
       this.verification = 'Wallet control proven on this device. Nothing is sent to a server.';
+      this.#onStep('ready', 'success');
     }, 'Could not connect. Check your wallet permissions and try again.');
+  }
+
+  /** Picks the first vault screen. Unreachable relays fall back to unlock, which reports the network error. */
+  async probeVaultStatus(service, address) {
+    try {
+      if (await service.hasVault(address, { onStep: this.#onStep })) return 'locked';
+      this.notice = 'No vault exists for this wallet yet. Create one with a new passphrase.';
+      return 'create';
+    } catch (error) {
+      if (error instanceof VaultUnavailableError) return 'locked';
+      throw error;
+    }
   }
 
   /** Signs a fresh challenge with the wallet and verifies it locally. */
@@ -94,9 +162,29 @@ class ClosebyApp extends LitElement {
     verifyChallengeSignature({ address, message: challenge.message, expiresAt: challenge.expiresAt, signature: signed });
   }
 
-  disconnect() {
-    this.lockVault();
+  /** @param {{ signData: Function }} api CIP-30 API for the connected wallet */
+  createVaultService(api) {
+    return new VaultStorageService({
+      signer: { signData: (address, payloadHex) => api.signData(address, payloadHex).catch(walletFailure('Signing the vault key')) },
+      pointers: vaultPointers,
+      ipfs: vaultIpfs,
+      cache: vaultCache,
+    });
+  }
+
+  saveAccountLabel(event) {
+    event.preventDefault();
+    const label = new FormData(event.currentTarget).get('label');
+    this.accountLabel = writeAccountLabel(this.identity, label);
+    this.notice = this.accountLabel ? 'Account name saved on this device.' : 'Account name removed.';
+  }
+
+  async disconnect() {
+    await this.endVaultSession();
+    this.steps = emptySteps();
+    this.copyMessage = '';
     this.identity = '';
+    this.accountLabel = '';
     this.connectedWallet = '';
     this.network = null;
     this.vaultStatus = 'none';
@@ -119,8 +207,7 @@ class ClosebyApp extends LitElement {
       return;
     }
     await this.withBusy(async () => {
-      this.vaultSession = await createVaultSession(passphrase);
-      await this.persistVault(emptyProfile());
+      await this.persistVault(emptyProfile(), passphrase);
       form.reset();
     }, 'Could not create the vault. Try again.');
   }
@@ -129,65 +216,76 @@ class ClosebyApp extends LitElement {
     event.preventDefault();
     const form = event.currentTarget;
     const passphrase = String(new FormData(form).get('passphrase') || '');
+    this.steps = emptySteps();
     await this.withBusy(async () => {
-      const stored = await vaultStore.load(this.identity);
-      if (!stored) throw new Error('No vault was found for this wallet.');
-      const { session, data } = await openVault(JSON.parse(stored), this.identity, passphrase);
-      this.openSession(session, data);
-      form.reset();
-    }, 'Could not unlock the vault. Check the passphrase and try again.');
+      // Local-first: a device copy opens immediately and the network is checked in the background.
+      const local = await this.vaultService.readLocal(this.identity, passphrase, { onStep: this.#onStep }).catch(() => null);
+      if (local) {
+        this.openVault({ ...local, trusted: false, notice: "Showing this device's copy. Checking the network..." });
+        this.#onStep('ready', 'success');
+        this.#passphrase = passphrase;
+        this.pendingWrite = Boolean(local.pending);
+        form.reset();
+        this.#reconcileInBackground(passphrase);
+        return;
+      }
+      try {
+        const result = await this.vaultService.resolveAndDecrypt(this.identity, passphrase, { onStep: this.#onStep });
+        this.openVault(result);
+        this.#onStep('ready', 'success');
+        this.syncState = 'synced';
+        this.#passphrase = passphrase;
+        form.reset();
+      } catch (error) {
+        if (error instanceof VaultNotFoundError) {
+          this.vaultStatus = 'create';
+          this.notice = 'No vault exists for this wallet yet. Create one with a new passphrase.';
+          return;
+        }
+        if (error instanceof VaultUnavailableError || error instanceof VaultDataNotFoundError) throw error;
+        if (error instanceof WrongPassphraseError || error instanceof CorruptPacketError) throw error;
+        throw new Error('Could not open the vault. Check the passphrase and try again.');
+      }
+    }, 'Could not unlock the vault. Try again.');
   }
 
-  lockVault() {
-    this.vaultSession = null;
+  /** Clears the profile, passphrase, and derived keys. The next unlock derives them again. */
+  async lockVault() {
+    this.#syncToken++;
+    this.#passphrase = '';
+    this.syncState = 'none';
+    this.pendingWrite = false;
     this.profile = emptyProfile();
     this.saved = false;
+    this.vaultTrust = null;
+    await this.vaultService?.lock();
     if (this.vaultStatus === 'unlocked') this.vaultStatus = 'locked';
   }
 
-  async importVault(event) {
+  /** Full teardown for disconnect or a new wallet connection. */
+  async endVaultSession() {
+    await this.lockVault();
+    const service = this.vaultService;
+    this.vaultService = null;
+    await service?.destroy();
+  }
+
+  /** Deletes the vault for the current address. Requires typing DELETE; the passphrase is not needed. */
+  async deleteVault(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    const data = new FormData(form);
-    const file = data.get('file');
-    const passphrase = String(data.get('passphrase') || '');
-    if (!(file instanceof File) || file.size === 0) {
-      this.error = 'Choose a vault file to restore.';
-      return;
-    }
-    if (file.size > MAX_VAULT_FILE_BYTES) {
-      this.error = 'That file is too large to be a vault.';
+    const typed = String(new FormData(form).get('confirm') || '').trim();
+    if (typed !== 'DELETE') {
+      this.error = 'Type DELETE to confirm.';
       return;
     }
     await this.withBusy(async () => {
-      const text = await file.text();
-      let envelope;
-      try {
-        envelope = JSON.parse(text);
-      } catch {
-        throw new Error('This file is not a Closeby vault.');
-      }
-      const { session, data: vaultData } = await openVault(envelope, this.identity, passphrase);
-      this.openSession(session, vaultData);
-      await vaultStore.save(this.identity, text);
-      form.reset();
-      this.notice = 'Vault restored. It replaces any vault previously saved in this browser.';
-    }, 'Could not restore the vault. Check the file and passphrase.');
-  }
-
-  async exportVault() {
-    const text = await vaultStore.load(this.identity);
-    if (!text) {
-      this.error = 'There is no vault to export yet.';
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'closeby-vault.enc';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    this.notice = 'Vault exported. Keep the file and your passphrase in separate, safe places.';
+      await this.vaultService.deleteVault(this.identity);
+      await this.endVaultSession();
+      this.vaultService = this.createVaultService(this.#walletApi);
+      this.vaultStatus = 'create';
+      this.notice = 'Vault deleted for this address. Create a new one with a new passphrase.';
+    }, 'Could not delete the vault. Try again.');
   }
 
   async saveProfile(event) {
@@ -198,27 +296,127 @@ class ClosebyApp extends LitElement {
       this.error = 'Unlock your vault on My wallet before saving.';
       return;
     }
+    const blocked = writeBlockedReason(this);
+    if (blocked) {
+      this.error = blocked;
+      return;
+    }
     await this.withBusy(async () => {
       await this.persistVault(normalizeProfile(profileFromForm(form)));
       this.navigate('home');
     }, 'Could not save the profile. Try again.');
   }
 
-  /** Encrypts the current vault contents and writes them to local storage. */
-  async persistVault(profile) {
-    const envelope = await sealVault(this.vaultSession, this.identity, { schema: VAULT_DATA_SCHEMA, profile });
-    await vaultStore.save(this.identity, JSON.stringify(envelope));
+  /** Encrypts and publishes the vault through VaultStorageService; the only write path. */
+  async persistVault(profile, passphrase = this.#passphrase, { force = false } = {}) {
+    try {
+      const result = await this.vaultService.encryptAndPublish({ schema: VAULT_DATA_SCHEMA, profile }, this.identity, passphrase, { force });
+      this.syncState = 'synced';
+      this.pendingWrite = false;
+      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}.` };
+      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid}`);
+    } catch (error) {
+      // Only an unreachable network keeps the change on this device. Other failures (wrong passphrase, refused overwrite) surface.
+      if (!(error instanceof VaultUnavailableError)) throw error;
+      // The service keeps the change on this device as pending; it publishes after a successful sync.
+      this.syncState = 'local-only';
+      this.pendingWrite = true;
+      this.vaultTrust = { trusted: false, text: 'Saved on this device only. It will publish after a successful sync.' };
+    }
+    this.#passphrase = passphrase;
     this.profile = profile;
     this.saved = Boolean(profile.displayName);
     this.vaultStatus = 'unlocked';
   }
 
-  openSession(session, data) {
-    if (data?.schema !== VAULT_DATA_SCHEMA) throw new Error('Unsupported vault contents.');
-    this.vaultSession = session;
-    this.profile = normalizeProfile(data.profile, { requireDisplayName: false });
+  /** Re-runs the network check with the held passphrase. */
+  async retrySync() {
+    if (!this.#passphrase || this.vaultStatus !== 'unlocked') return;
+    this.#reconcileInBackground(this.#passphrase);
+  }
+
+  /** Publishes a device-only change. The service publishes only when the network copy is confirmed older. */
+  async publishPendingChange() {
+    if (this.busy || !this.pendingWrite || this.vaultStatus !== 'unlocked' || !this.#passphrase) return;
+    await this.withBusy(async () => {
+      const result = await this.vaultService.publishPending(this.identity, this.#passphrase, { schema: VAULT_DATA_SCHEMA, profile: this.profile });
+      this.#applySync(result);
+    }, 'Could not publish the pending change. Try again.');
+  }
+
+  /** Publishes the current profile after the user types WRITE ANYWAY. Only offered when the network is unreachable. */
+  async confirmWriteAnyway(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const typed = String(new FormData(form).get('confirm') || '').trim();
+    if (typed !== WRITE_ANYWAY_PHRASE) {
+      this.error = `Type ${WRITE_ANYWAY_PHRASE} to confirm.`;
+      return;
+    }
+    if (!canWriteAnyway({ syncState: this.syncState, hasLocalCopy: this.vaultStatus === 'unlocked' }) || !this.#passphrase) return;
+    await this.withBusy(async () => {
+      await this.persistVault(this.profile, this.#passphrase, { force: true });
+      form.reset();
+    }, 'Could not save. Try again.');
+  }
+
+  /** Checks the network without blocking the unlocked view. Never publishes a pending change. */
+  async #reconcileInBackground(passphrase) {
+    const token = ++this.#syncToken;
+    this.syncState = 'checking';
+    try {
+      const result = await this.vaultService.reconcile(this.identity, passphrase, { onStep: this.#onStep });
+      if (token === this.#syncToken) this.#applySync(result);
+    } catch (error) {
+      if (token !== this.#syncToken) return;
+      this.syncState = 'local-only';
+      this.notice = error instanceof Error && error.message ? error.message : 'Could not reach the network.';
+    }
+  }
+
+  /** @param {{ state: string, vault?: unknown, revision?: number, pending?: boolean }} result */
+  #applySync(result) {
+    this.pendingWrite = Boolean(result.pending);
+    switch (result.state) {
+      case 'synced':
+      case 'remote-newer':
+        if (result.vault) {
+          this.profile = normalizeProfile(result.vault.profile, { requireDisplayName: false });
+          this.saved = Boolean(this.profile.displayName);
+        }
+        this.syncState = 'synced';
+        this.vaultTrust = { trusted: true, text: `Synced to revision ${result.revision}.` };
+        return;
+      case 'unreadable':
+        this.syncState = 'unreadable';
+        this.vaultTrust = { trusted: false, text: "The network copy cannot be opened with this passphrase. Showing this device's copy." };
+        return;
+      case 'local-ahead':
+      case 'local-only':
+        this.syncState = 'local-only';
+        this.vaultTrust = { trusted: false, text: result.pending ? 'Unpublished change on this device. The network is unreachable.' : "Network is unreachable or behind. Showing this device's copy." };
+        return;
+      default:
+        // tombstoned or none: the local copy is already cleared, so return to create.
+        this.#passphrase = '';
+        this.profile = emptyProfile();
+        this.saved = false;
+        this.vaultTrust = null;
+        this.pendingWrite = false;
+        this.syncState = 'none';
+        this.vaultStatus = 'create';
+        this.notice = 'Your previous vault was deleted. Create a new one with a new passphrase.';
+    }
+  }
+
+  /** @param {{ vault: unknown, trusted: boolean, notice?: string, source: string }} result */
+  openVault({ vault, trusted, notice, source }) {
+    if (vault?.schema !== VAULT_DATA_SCHEMA) throw new Error('Unsupported vault contents.');
+    this.profile = normalizeProfile(vault.profile, { requireDisplayName: false });
     this.saved = Boolean(this.profile.displayName);
     this.vaultStatus = 'unlocked';
+    this.vaultTrust = describeVaultTrust({ trusted, notice });
+    console.info(`Closeby vault: loaded from ${source} (trusted: ${trusted})${notice ? `. ${notice}` : ''}`);
   }
 
   async withBusy(task, fallbackMessage) {
@@ -229,6 +427,7 @@ class ClosebyApp extends LitElement {
       await task();
     } catch (error) {
       this.error = error instanceof Error && error.message ? error.message : fallbackMessage;
+      this.steps = failPendingSteps(this.steps);
     } finally {
       this.busy = false;
     }
@@ -250,16 +449,14 @@ class ClosebyApp extends LitElement {
     return renderProfileView(this);
   }
 
-  async copyAddress(event) {
-    const input = event.currentTarget.parentElement.querySelector('input');
+  /** Copies text and reports the outcome in the page. Callers own the wording of the success message. */
+  async copyText(text, successMessage) {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(input.value);
-      this.copyMessage = 'Address copied.';
+      await navigator.clipboard.writeText(text);
+      this.copyMessage = successMessage;
     } catch {
-      input.focus();
-      input.select();
-      this.copyMessage = 'Select and copy the address above.';
+      this.copyMessage = 'Copy failed. Select the text and copy it manually.';
     }
   }
 

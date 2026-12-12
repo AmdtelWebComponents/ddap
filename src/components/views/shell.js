@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
-import { createElement, Heart, House, LockKeyhole, Menu, ShieldCheck, UserRound, Wallet, X } from "lucide";
+import { createElement, Heart, House, Menu, ShieldCheck, UserRound, Wallet, X } from "lucide";
+import { renderAvatar } from "./avatar.js";
 
 const icon = (node) => createElement(node, { class: "icon", "aria-hidden": "true" });
 
@@ -25,7 +26,7 @@ export function renderRender(app) {
         </aside>
         ${app.menuOpen ? html`<button class="scrim" @click=${() => { app.menuOpen = false; }} aria-label="Close menu"></button>` : nothing}
         <main class="main-area">
-          <header class="topbar"><div class="topbar-left"><button class="icon-button menu-button" @click=${() => { app.menuOpen = true; }} aria-label="Open menu" title="Open menu">${icon(Menu)}</button><span class="mobile-brand">closeby<span>.</span></span><span class="breadcrumb">Your space <span>/</span> <strong>${app.view === 'home' ? 'Home' : app.view === 'profile' ? 'My profile' : 'My wallet'}</strong></span></div><div class="topbar-right"><span class="prototype-badge"><span></span> Prototype</span><button class="avatar-button" @click=${() => app.navigate('profile')} aria-label="Open my profile" title="My profile">${app.saved ? app.profile.displayName.charAt(0).toUpperCase() : icon(UserRound)}</button></div></header>
+          <header class="topbar"><div class="topbar-left"><button class="icon-button menu-button" @click=${() => { app.menuOpen = true; }} aria-label="Open menu" title="Open menu">${icon(Menu)}</button><span class="mobile-brand">closeby<span>.</span></span><span class="breadcrumb">Your space <span>/</span> <strong>${app.view === 'home' ? 'Home' : app.view === 'profile' ? 'My profile' : 'My wallet'}</strong></span></div><div class="topbar-right"><span class="prototype-badge"><span></span> Prototype</span><button class="avatar-button" @click=${() => app.navigate('profile')} aria-label="Open my profile" title="My profile">${renderAvatar(app, app.saved ? app.profile.displayName.charAt(0).toUpperCase() : icon(UserRound))}</button></div></header>
           <div class="content">${app.view === 'home' ? app.home() : app.view === 'profile' ? app.profileView() : app.walletView()}</div>
         </main>
       </div>`;

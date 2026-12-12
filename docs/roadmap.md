@@ -1,6 +1,6 @@
 # Development roadmap
 
-Status: Phase 1 is complete. Phase 2 is implemented on `phase/02-wallet-vault` with local-only wallet verification and an encrypted local vault; its exit criteria are not yet fully met (see section 2). Phases are capability gates rather than calendar promises. Use synthetic data only until the real-user gates are met; mainnet sign-in is enabled, but no transactions are sent. Some work can run in parallel, but later features must not bypass earlier security dependencies.
+Status: Phases 1 and 2 are merged into `main`; phase 2's exit criteria are not yet fully met (see section 2). Phase 3 (`phase/03-pq-ipns-vault`, pushed for review) replaces the local vault's storage with Nostr + IPFS and adds ML-KEM-768 encryption, a device cache, a connection checklist, and avatar display. Phase 4 (section 4) is next. Phases are capability gates rather than calendar promises. Use synthetic data only until the real-user gates are met; mainnet sign-in is enabled, but no transactions are sent. Some work can run in parallel, but later features must not bypass earlier security dependencies.
 
 The product direction is a social network for voluntary, privacy-conscious connections, with dating and meeting as optional experiences. People may eventually maintain separate pseudonymous personas and selectively demonstrate specified credentials or peer attestations. None of those verification or anonymity properties is implemented; see [identity and trust](identity.md).
 
@@ -27,7 +27,7 @@ The product direction is a social network for voluntary, privacy-conscious conne
 - Implement the independently keyed local vault and a reviewed encrypted export/recovery flow; do not derive an encryption key from a public signature. Prototype profile creation, editing, explicit visibility, and deletion locally.
 - Complete security review of authentication, browser storage, key custody, and recovery. No real profiles before the real-user gate below.
 
-**Status (`phase/02-wallet-vault`, committed locally, not pushed or merged):**
+**Status (merged into `main` via PR #2; storage superseded by phase 3):**
 
 - Done: CIP-30 connection and CIP-8 `signData` challenge verified locally (Lace, Nufi, Eternl, and Brave tested manually); PBKDF2-SHA256 (600,000 iterations) and AES-GCM-256 vault; `.enc` export and restore; profile editing gated by unlock; tests for vault crypto and profiles. The app is serverless; no server route exists.
 - Open: replay protection (challenges are client-generated, so a captured signature can be replayed within its TTL); a two-device test; unit tests for `cardano-auth.js` and `cbor.js`; security review of authentication, browser storage, and recovery.
@@ -42,6 +42,11 @@ The product direction is a social network for voluntary, privacy-conscious conne
 
 **Exit:** a synthetic vault can be backed up, restored, and moved across at least two supported storage paths; failures are visible and do not silently discard data.
 
+**Status (`phase/03-pq-ipns-vault`, pushed; covers the IPFS storage slice only):**
+
+- Done: Nostr + IPFS vault with ML-KEM-768 and AES-GCM packets; signed pointer (kind 30078) carrying a sealed, monotonic revision; tombstones; device cache with background reconcile; separate errors for wrong passphrase, corrupt packet, and unavailable network; "Publish pending change" action; avatar display with a size advisory.
+- Open: versioned export and restore format with a fresh-device restore test; a second provider adapter; quota and provider deletion tests; a security review of the vault boundary. Replay protection is a phase 2 item, not part of this slice.
+
 ## 3a. Privacy-preserving identity research
 
 - Prototype separately scoped pseudonymous profiles, credential issuance, holder-controlled proof presentation, and an independently verifiable peer attestation using synthetic identities. Compare established anonymous-credential and verifiable-credential mechanisms with a Midnight testnet experiment; do not assume all selective disclosure is unlinkable.
@@ -55,6 +60,8 @@ The product direction is a social network for voluntary, privacy-conscious conne
 - Begin with private invitations and mutual consent. Design a minimal discovery index and access-controlled delivery for explicitly published profile fields, with clear operator visibility and opt-out; do not expose wallet addresses as public profile IDs. Explore private social connections first; dating/matching is optional and separately consented.
 - Test block, report, pause discovery, unmatch, share/revoke, and abuse controls before increasing availability. Opt-in approximate location only after a separate inference and stalking-risk review.
 - Document enumeration, fake accounts, scraping, matching metadata, retention, and the limitations of revocation.
+
+**Status:** not started. Begin from `main` after phase 3 is merged, on `phase/04-social-discovery`. Decide first: invite-only or opt-in index; the minimal discovery projection; who operates the index and request routing; and how block, report, and revocation are enforced. Do not expose wallet addresses, vault pointers, or IPFS CIDs as discovery IDs.
 
 **Exit:** two synthetic accounts can discover through the selected consent model, mutually match, revoke future access, block, and report; enumeration and location abuse tests have documented results.
 
@@ -82,7 +89,7 @@ Before a private pilot with real people: complete threat modeling and independen
 1. Agree on the pilot jurisdictions, onboarding and recovery assumptions, and who operates the required services.
 2. Record a mobile wallet compatibility matrix using two or more real devices and synthetic accounts.
 3. Continue the Astro/Lit app shell and local-only synthetic profile flow; add automated browser and accessibility coverage.
-4. Vault/recovery prototype is in place (passphrase-derived key, `.enc` export); complete review and tests for its threat boundaries before saving any real profile.
+4. Vault/recovery prototype is in place (Nostr + IPFS, passphrase-encrypted; `.enc` export removed); complete review and tests for its threat boundaries before saving any real profile.
 5. Wallet sign-in prototype is in place (local CIP-8 verification); add replay protection with explicit rejection and tests, using a serverless design.
 6. Design a synthetic peer-attestation and anonymous credential experiment with a concrete claim and threat model; compare approaches before choosing a provider.
 

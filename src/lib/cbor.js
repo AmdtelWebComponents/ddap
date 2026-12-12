@@ -79,7 +79,7 @@ function readSimple(info) {
   throw new Error('Unsupported CBOR simple value.');
 }
 
-// Encodes only the item kinds needed for COSE Sig_structure: arrays, byte strings, and text strings.
+// Encodes arrays, maps, safe integers, byte strings, and text strings (COSE and pointer record data).
 export function encodeCbor(value) {
   const parts = [];
   encodeInto(value, parts);
@@ -102,6 +102,14 @@ function encodeInto(value, parts) {
   } else if (typeof value === 'string') {
     const encoded = textEncoder.encode(value);
     parts.push(head(3, encoded.length), encoded);
+  } else if (value instanceof Map) {
+    parts.push(head(5, value.size));
+    for (const [key, item] of value) {
+      encodeInto(key, parts);
+      encodeInto(item, parts);
+    }
+  } else if (Number.isSafeInteger(value)) {
+    parts.push(value < 0 ? head(1, -1 - value) : head(0, value));
   } else {
     throw new Error('Unsupported CBOR value for encoding.');
   }
@@ -111,5 +119,11 @@ function head(major, length) {
   if (length < 24) return Uint8Array.of((major << 5) | length);
   if (length < 0x100) return Uint8Array.of((major << 5) | 24, length);
   if (length < 0x10000) return Uint8Array.of((major << 5) | 25, length >> 8, length & 0xff);
-  return Uint8Array.of((major << 5) | 26, length >>> 24, (length >> 16) & 0xff, (length >> 8) & 0xff, length & 0xff);
+  if (length < 0x100000000) {
+    return Uint8Array.of((major << 5) | 26, length >>> 24, (length >> 16) & 0xff, (length >> 8) & 0xff, length & 0xff);
+  }
+  const out = new Uint8Array(9);
+  out[0] = (major << 5) | 27;
+  new DataView(out.buffer).setBigUint64(1, BigInt(length));
+  return out;
 }

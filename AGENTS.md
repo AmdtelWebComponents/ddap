@@ -7,6 +7,9 @@
 - Do not invent cryptography or claim privacy, recovery, deletion, or decentralization guarantees that have not been verified. Use synthetic data until the real-user gates in the roadmap are met.
 - Use pnpm; run `pnpm test` and `pnpm build`. Add focused tests as features are implemented. Never request or commit wallet seeds, private keys, provider tokens, or real user data.
 - Use a separate `phase/<number>-<short-name>` branch for each phase, created from the agreed integration branch after the preceding work is integrated. Preserve uncommitted changes and do not push or merge without instruction.
+- Vault security: the wallet `signData` signature is the root of trust. Anyone who tricks a user into signing the exact vault message gets the vault keys, so only sign it on the official app. The Nostr identity (secp256k1) is classical and public; only vault contents use ML-KEM. Changing the vault message or KDF labels changes every derived key.
+- Vault config (`src/lib/config.js`): `PUBLIC_IPFS_API_URL` is an operator-run Kubo API with write access. Public gateways such as `https://ipfs.io` are read-only and cannot store a vault. `PUBLIC_NOSTR_RELAYS` overrides the relay list. Nostr + IPFS is the only vault backend; there is no feature flag.
+- Live checks: `pnpm run test:live` hits real relays and the configured Kubo node. Not part of `pnpm test`. The POSIX `VAR=1 cmd` form does not work in Windows cmd; set the variable first.
 
 ## Development
 

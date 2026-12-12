@@ -40,3 +40,16 @@ function isHttpsUrl(value) {
     return false;
   }
 }
+
+// Avatars display at about 66px, so larger source images only add download and decode cost.
+export const AVATAR_MAX_DIMENSION = 512;
+
+/**
+ * @param {number} width natural width in pixels
+ * @param {number} height natural height in pixels
+ * @returns {string | null} a warning when the image is larger than needed
+ */
+export function avatarSizeWarning(width, height) {
+  if (Math.max(width, height) <= AVATAR_MAX_DIMENSION) return null;
+  return `This image is ${width}×${height}px. Large images take longer to download and decode, which can slow the page on phones. Use a square image of about 256px.`;
+}

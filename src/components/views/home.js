@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { createElement, ArrowRight, ChevronRight, Compass, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, UserRound, Wallet } from "lucide";
+import { renderAvatar } from "./avatar.js";
 
 const icon = (node) => createElement(node, { class: "icon", "aria-hidden": "true" });
 
@@ -17,8 +18,8 @@ export function renderHome(app) {
           <div class="coming-up"><div><span class="section-kicker">DOWN THE ROAD</span><h2>More room for connection.</h2><p>Discovery and conversations are still in the works.</p></div><div class="coming-icons"><span>${icon(Compass)}</span><span>${icon(MessageCircle)}</span></div></div>
         </section>
         <aside class="right-column" aria-label="Your account overview">
-          <section class="profile-card"><div class="card-top"><span>YOUR PROFILE</span><span class="soft-status">${app.saved ? 'SAVED' : 'NOT STARTED'}</span></div><div class="profile-center"><div class="profile-avatar">${app.saved ? app.profile.displayName.charAt(0).toUpperCase() : icon(UserRound)}</div><h2>${app.saved ? app.profile.displayName : 'A little about you'}</h2><p>${app.saved ? (app.profile.bio || 'Your profile') : 'Your story starts here.'}</p><button class="button button-outline" @click=${() => app.navigate('profile')}>${app.saved ? 'Edit profile' : 'Set up profile'} ${icon(ArrowRight)}</button></div><div class="profile-footer"><span>${icon(LockKeyhole)} Encrypted vault</span><span>${app.saved ? '1 / 1' : '0 / 1'}</span></div></section>
-          <section class="privacy-panel"><div class="privacy-icon">${icon(ShieldCheck)}</div><span class="section-kicker">A NOTE ON PRIVACY</span><h2>Start small.<br />Share on your terms.</h2><p>This is an early prototype. Use fictional details only. Your profile is encrypted in this browser and can only be read after you unlock your vault.</p><button class="text-link" @click=${() => app.navigate('profile')}>View your profile ${icon(ArrowRight)}</button></section>
+          <section class="profile-card"><div class="card-top"><span>YOUR PROFILE</span><span class="soft-status">${app.saved ? 'SAVED' : 'NOT STARTED'}</span></div><div class="profile-center"><div class="profile-avatar">${renderAvatar(app, app.saved ? app.profile.displayName.charAt(0).toUpperCase() : icon(UserRound))}</div><h2>${app.saved ? app.profile.displayName : 'A little about you'}</h2><p>${app.saved ? (app.profile.bio || 'Your profile') : 'Your story starts here.'}</p><button class="button button-outline" @click=${() => app.navigate('profile')}>${app.saved ? 'Edit profile' : 'Set up profile'} ${icon(ArrowRight)}</button></div><div class="profile-footer"><span>${icon(LockKeyhole)} Encrypted vault</span><span>${app.saved ? '1 / 1' : '0 / 1'}</span></div></section>
+          <section class="privacy-panel"><div class="privacy-icon">${icon(ShieldCheck)}</div><span class="section-kicker">A NOTE ON PRIVACY</span><h2>Start small.<br />Share on your terms.</h2><p>This is an early prototype. Use fictional details only. Your profile is encrypted with your passphrase, stored on IPFS, and can only be read after you unlock your vault.</p><button class="text-link" @click=${() => app.navigate('profile')}>View your profile ${icon(ArrowRight)}</button></section>
           <div class="side-quote"><span>"</span><p>Good things begin with a hello.</p><span class="quote-spark">${icon(Sparkles)}</span></div>
         </aside>
       </div>`;
