@@ -40,12 +40,20 @@ Create a `.env` file in the project root (it is gitignored). All keys are option
 
 ### Optional remote pinning
 
-After a vault is uploaded to Kubo, the app can ask a remote IPFS Pinning Service to pin the CID so it stays available when your node is offline. Enter the service's Pinning Service API endpoint and an access token in the vault panel. Free tiers exist at [Pinata](https://www.pinata.cloud/) and [Filebase](https://filebase.com/); copy the Pinning Service API endpoint from the provider's dashboard.
+After a vault is uploaded to Kubo, the app can ask one or more remote IPFS Pinning Services to pin the CID so it stays available when your node is offline. In the vault panel, add services to a list, each with a name, endpoint, and access token. Enable or disable a service, or remove it, at any time.
 
-- The endpoint and token are stored only in this browser's `localStorage` (key `closeby-pin-service`), never in the encrypted vault or the build. Any script running on this origin can read the token, so use a token limited to pinning, and remove it from the panel on shared devices.
-- The endpoint must be `https` and must not contain credentials, a query, or a fragment.
-- A pin failure does not block saving. The status message says when the CID is not pinned, and other devices may not be able to load the vault until it is pinned.
-- Deleting the vault asks the service to unpin the last CID. Copies may remain on other nodes.
+Presets fill the name and endpoint only; you still enter the token:
+
+- Pinata: endpoint `https://api.pinata.cloud/psa`, token is a JWT from an API key.
+- Filebase: endpoint `https://api.filebase.io/v1/ipfs`, token is an access token for one bucket.
+
+Enter the service root. The app adds `/pins` itself, so an endpoint ending in `/pins` is rejected.
+
+- Each save pins to every enabled service. Results are listed per service with the HTTP status, a short body excerpt, and a hint. Failures are logged to the console in the dev server.
+- Services are stored only in this browser's `localStorage` (key `closeby-pin-services`), never in the encrypted vault or the build. Any script running on this origin can read the tokens, so use tokens limited to pinning and remove them on shared devices. Services from the earlier single-endpoint prototype (`closeby-pin-service`) are not migrated.
+- Browsers may block direct calls from this origin to a provider's API (CORS). Such failures show as "could not be reached"; this is a browser limitation, not a bad token.
+- A pin failure does not block saving. If some services fail, the state is partial; other devices may not be able to load the vault until a service pins it.
+- Deleting the vault asks each enabled service to unpin the last CID, best-effort. Copies may remain on other nodes, and older revisions are not unpinned.
 
 Live checks against real relays and the configured Kubo node run with `pnpm run test:live`. They are not part of `pnpm test`.
 

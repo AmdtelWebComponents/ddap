@@ -1,14 +1,38 @@
-// Minimal client for the IPFS Pinning Service API (POST /pins, GET /pins, DELETE /pins/{requestid}).
-import { readPinConfig } from './pin-settings.js';
+// Client for the IPFS Pinning Service API (POST /pins, GET /pins, DELETE /pins/{requestid}), one client per configured service.
+import { readPinServices } from './pin-settings.js';
 
 const TIMEOUT_MS = 10000;
 const ACTIVE_STATUSES = 'queued,pinning,pinned,failed';
+const BODY_EXCERPT_LIMIT = 200;
 
 export class PinServiceError extends Error {
-  constructor(message) {
+  /** @param {{ message: string, status?: number | null, body?: string, hint?: string }} details */
+  constructor({ message, status = null, body = '', hint = '' }) {
     super(message);
     this.name = 'PinServiceError';
+    this.status = status;
+    this.body = body;
+    this.hint = hint;
   }
+}
+
+/** Logs only in the Vite dev server; import.meta.env is undefined under plain Node. */
+function devLog(...args) {
+  if (import.meta.env?.DEV) console.warn('[closeby pinning]', ...args);
+}
+
+function excerpt(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, BODY_EXCERPT_LIMIT);
+}
+
+/** @returns {string} a hint for the user, or an empty string when nothing specific applies */
+export function hintForFailure(status, body = '') {
+  if (/jwt/i.test(body)) return 'This service expects a JWT as the access token. Pinata: create an API key and use its JWT.';
+  if (status === 401 || status === 403) return 'The access token was rejected. Check that it is current and allows pinning.';
+  if (status === 404) return 'The endpoint path was not found. Use the service root (for example .../psa or .../v1/ipfs), not a path ending in /pins.';
+  if (status === 429) return 'The service is rate limiting requests. Try again later.';
+  if (status >= 500) return 'The service had an internal error. Try again later.';
+  return '';
 }
 
 /**
@@ -26,10 +50,22 @@ export function createPinningClient({ endpoint, token, fetchFn = fetch, timeoutM
         headers: { ...headers, ...init.headers },
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
-      throw new PinServiceError('The pinning service could not be reached.');
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      throw new PinServiceError({
+        message: timedOut ? 'The pinning service timed out.' : 'The pinning service could not be reached.',
+        hint: timedOut ? 'Try again later.' : 'Check the endpoint and your connection. Browsers also report CORS blocks this way.',
+      });
     }
-    if (!response.ok) throw new PinServiceError(`The pinning service returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      const body = excerpt(await response.text().catch(() => ''));
+      throw new PinServiceError({
+        message: `The pinning service returned HTTP ${response.status}.`,
+        status: response.status,
+        body,
+        hint: hintForFailure(response.status, body),
+      });
+    }
     return response;
   }
 
@@ -42,7 +78,12 @@ export function createPinningClient({ endpoint, token, fetchFn = fetch, timeoutM
         body: JSON.stringify({ cid }),
       });
       const body = await response.json().catch(() => ({}));
-      if (body.status === 'failed') throw new PinServiceError('The pinning service rejected this CID.');
+      if (body.status === 'failed') {
+        throw new PinServiceError({
+          message: 'The pinning service marked this CID as failed.',
+          hint: 'The request was accepted but the pin failed. Check the provider dashboard for this CID.',
+        });
+      }
       return { requestId: String(body.requestid ?? ''), status: String(body.status ?? 'queued') };
     },
 
@@ -58,40 +99,87 @@ export function createPinningClient({ endpoint, token, fetchFn = fetch, timeoutM
 }
 
 /**
- * Short user-facing status for the pin result returned by VaultStorageService.
- * @param {{ state: string, message?: string } | undefined} pin
+ * Maps per-service results to one aggregate state for the publish result.
+ * @param {Array<{ state: string }>} services
+ * @returns {{ state: 'not-configured' | 'pinned' | 'queued' | 'partial' | 'failed', services: any[] }}
  */
-export function describePinState(pin) {
+export function summarizePins(services) {
+  if (services.length === 0) return { state: 'not-configured', services };
+  const failed = services.filter((service) => service.state === 'failed').length;
+  let state;
+  if (failed === services.length) state = 'failed';
+  else if (failed > 0) state = 'partial';
+  else if (services.every((service) => service.state === 'pinned')) state = 'pinned';
+  else state = 'queued';
+  return { state, services };
+}
+
+/** @param {{ state: string, name?: string, message?: string } | undefined} pin */
+export function describePinSummary(pin) {
   switch (pin?.state) {
     case 'pinned':
-      return 'Pinned remotely.';
+      return 'Pinned to every enabled service.';
     case 'queued':
-      return 'Remote pin requested; it may take a moment to finish.';
+      return 'Pin requested; it may take a moment to finish.';
+    case 'partial':
+      return 'Pinned to some services, but at least one failed. Check the pinning list for details.';
     case 'failed':
-      return `Remote pin failed (${pin.message ?? 'unknown error'}). Other devices may not be able to load this vault.`;
+      return 'Remote pinning failed on every enabled service. Other devices may not be able to load this vault until it is pinned.';
     default:
-      return 'Not pinned remotely. Other devices may not be able to load this vault until another node pins it.';
+      return 'No pinning service is enabled. Other devices may not be able to load this vault until another node pins it.';
   }
 }
 
-/**
- * Reads the device pinning settings on every call, so changes apply without reconnecting.
- * Resolves to null from pin() and unpin() when no service is configured.
- * @param {{ readConfig?: () => ({ endpoint: string, token: string } | null), fetchFn?: typeof fetch }} [options]
- */
-export function createRemotePinner({ readConfig = () => readPinConfig(), fetchFn } = {}) {
-  const clientFor = () => {
-    const config = readConfig();
-    return config ? createPinningClient({ ...config, fetchFn }) : null;
-  };
+/** Builds a per-service failure record for the diagnostics list. */
+function failureRecord(service, error) {
+  const isServiceError = error instanceof PinServiceError;
   return {
+    id: service.id,
+    name: service.name,
+    state: 'failed',
+    message: isServiceError ? error.message : 'Remote pinning failed.',
+    httpStatus: isServiceError ? error.status : null,
+    body: isServiceError ? error.body : '',
+    hint: isServiceError ? error.hint : '',
+  };
+}
+
+/**
+ * Pins and unpins across every enabled service. Reads settings on each call and never throws.
+ * @param {{ readServices?: () => Array<{ id: string, name: string, endpoint: string, token: string, enabled: boolean }>, fetchFn?: typeof fetch, log?: (...args: any[]) => void }} [options]
+ */
+export function createRemotePinner({ readServices = () => readPinServices(), fetchFn, log = devLog } = {}) {
+  const enabledServices = () => readServices().filter((service) => service.enabled);
+
+  async function forEachService(operation) {
+    return Promise.all(enabledServices().map(async (service) => {
+      const client = createPinningClient({ endpoint: service.endpoint, token: service.token, fetchFn });
+      try {
+        return { id: service.id, name: service.name, ...(await operation(client)) };
+      } catch (error) {
+        const record = failureRecord(service, error);
+        log(`${service.name} (${service.endpoint}) failed: ${record.message}`, { status: record.httpStatus, body: record.body, hint: record.hint });
+        return record;
+      }
+    }));
+  }
+
+  return {
+    /** @param {string} cid @returns {Promise<{ state: string, services: any[] }>} */
     async pin(cid) {
-      const client = clientFor();
-      return client ? client.pin(cid) : null;
+      const services = await forEachService(async (client) => {
+        const { status } = await client.pin(cid);
+        return { state: status === 'pinned' ? 'pinned' : 'queued', status, message: '', hint: '', httpStatus: null, body: '' };
+      });
+      return summarizePins(services);
     },
+    /** Best-effort: removes the CID's pins from each enabled service. */
     async unpin(cid) {
-      const client = clientFor();
-      if (client) await client.unpin(cid);
+      const services = await forEachService(async (client) => {
+        await client.unpin(cid);
+        return { state: 'removed', message: '', hint: '', httpStatus: null, body: '' };
+      });
+      return { services };
     },
   };
 }

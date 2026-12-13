@@ -1,8 +1,9 @@
 // Fake IPFS Pinning Service: checks the bearer token and keeps pin requests in memory.
-export function createFakePinService({ token = 'test-token', initialStatus = 'queued' } = {}) {
+export function createFakePinService({ token = 'test-token', initialStatus = 'queued', endpoint = 'https://pins.test/psa' } = {}) {
   const pins = new Map();
   let counter = 0;
   let unreachable = false;
+  let failure = null;
 
   const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status,
@@ -11,6 +12,7 @@ export function createFakePinService({ token = 'test-token', initialStatus = 'qu
 
   const fetchFn = async (url, init = {}) => {
     if (unreachable) throw new TypeError('fetch failed');
+    if (failure) return new Response(failure.body ?? '', { status: failure.status });
     if (init.headers?.Authorization !== `Bearer ${token}`) return json({ error: 'unauthorized' }, 401);
 
     const { pathname, searchParams } = new URL(url);
@@ -37,11 +39,15 @@ export function createFakePinService({ token = 'test-token', initialStatus = 'qu
 
   return {
     fetchFn,
-    endpoint: 'https://pins.test/psa',
+    endpoint,
     token,
     pins: () => [...pins.values()],
     setUnreachable(value) {
       unreachable = value;
+    },
+    /** Forces every request to return this status and body; pass null to clear. */
+    setFailure(value) {
+      failure = value;
     },
   };
 }

@@ -3,6 +3,7 @@ import { createElement, KeyRound, LockKeyhole } from "lucide";
 import { bech32FromAddress } from "../../lib/cardano-auth.js";
 import { canWriteAnyway, writeBlockedReason, WRITE_ANYWAY_PHRASE, WRITE_ANYWAY_WARNING } from "../../lib/vault-sync.js";
 import { renderAddress } from "./address.js";
+import { PIN_PRESETS } from "../../lib/pin-settings.js";
 
 const SYNC_LABELS = {
   none: 'No network copy yet',
@@ -65,18 +66,61 @@ function pinSection(app) {
   return html`
     <details class="pin-settings">
       <summary>Remote pinning (optional)</summary>
-      <p class="muted small">${app.pinHost ? html`Pinning to <strong>${app.pinHost}</strong>.` : 'Not set. Without a pinning service, only the IPFS node you upload to keeps the vault available for other devices.'}</p>
-      <p class="muted small">Pinning keeps your encrypted vault on a service so other devices can load it. Free tiers: <a href="https://pinata.cloud" rel="noopener">Pinata</a> and <a href="https://filebase.com" rel="noopener">Filebase</a>. Copy the IPFS Pinning Service API endpoint and a pin-only access token from your provider. The token stays in this browser and is never stored in your vault.</p>
-      <form class="vault-form" @submit=${app.savePinSettings}>
-        <label for="pin-endpoint">Pinning endpoint <span>https only</span></label>
+      <p class="muted small">Pinning keeps your encrypted vault on a service so other devices can load it. Each enabled service is tried on every save. The token stays in this browser and is never stored in your vault. Use a pin-only, revocable token.</p>
+      ${pinServiceList(app)}
+      ${pinReport(app)}
+      <form class="vault-form" @submit=${app.addPinService}>
+        <p class="small"><strong>Add a service</strong></p>
+        <div class="pin-presets">${PIN_PRESETS.map((preset) => html`<button class="button button-plain" type="button" @click=${(event) => fillPreset(event, preset)}>Use ${preset.name}</button>`)}</div>
+        <p class="muted small">Pinata: JWT from an API key. Filebase: access token for one bucket. Copy the service root from your provider; the app adds <code>/pins</code>.</p>
+        <label for="pin-name">Name</label>
+        <input id="pin-name" name="name" maxlength="40" autocomplete="off" />
+        <label for="pin-endpoint">Endpoint <span>https only</span></label>
         <input id="pin-endpoint" name="endpoint" type="url" autocomplete="off" required placeholder="https://" />
         <label for="pin-token">Access token</label>
         <input id="pin-token" name="token" type="password" autocomplete="off" required />
-        <button class="button button-outline" type="submit" ?disabled=${app.busy}>Save pinning</button>
+        <button class="button button-outline" type="submit" ?disabled=${app.busy}>Add service</button>
       </form>
-      ${app.pinHost ? html`<button class="button button-plain" type="button" ?disabled=${app.busy} @click=${app.clearPinSettings}>Remove pinning</button>` : nothing}
     </details>`;
 }
+
+function fillPreset(event, preset) {
+  const form = event.currentTarget.closest('form');
+  form.querySelector('[name=name]').value = preset.name;
+  form.querySelector('[name=endpoint]').value = preset.endpoint;
+  form.querySelector('[name=token]').focus();
+}
+
+function pinServiceList(app) {
+  if (app.pinServices.length === 0) {
+    return html`<p class="muted small">No pinning services. Only the IPFS node you upload to keeps the vault available for other devices.</p>`;
+  }
+  return html`
+    <ul class="pin-service-list">
+      ${app.pinServices.map((service) => html`
+        <li>
+          <strong>${service.name}</strong> <span class="muted small">${new URL(service.endpoint).host}</span>${service.enabled ? nothing : html` <span class="muted small">(disabled)</span>`}
+          <button class="button button-plain" type="button" ?disabled=${app.busy} @click=${() => app.togglePinService(service.id)}>${service.enabled ? 'Disable' : 'Enable'}</button>
+          <button class="button button-plain" type="button" ?disabled=${app.busy} @click=${() => app.removePinService(service.id)}>Remove</button>
+        </li>`)}
+    </ul>`;
+}
+
+/** Per-service result of the last save, with HTTP status, a truncated body, and a hint. */
+function pinReport(app) {
+  if (!app.pinReport?.length) return nothing;
+  return html`
+    <ul class="pin-report" role="status">
+      ${app.pinReport.map((result) => html`
+        <li>
+          <strong>${result.name}</strong>: ${PIN_STATE_LABELS[result.state] ?? result.state}${result.httpStatus ? html` (HTTP ${result.httpStatus})` : nothing}${result.message ? html`. ${result.message}` : nothing}
+          ${result.hint ? html`<br /><span class="muted small">${result.hint}</span>` : nothing}
+          ${result.body ? html`<br /><code class="small">${result.body}</code>` : nothing}
+        </li>`)}
+    </ul>`;
+}
+
+const PIN_STATE_LABELS = { pinned: 'pinned', queued: 'pin requested', failed: 'failed', removed: 'unpinned' };
 
 function accountLabelForm(app) {
   return html`

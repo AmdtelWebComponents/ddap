@@ -36,7 +36,7 @@ export class VaultStorageService {
    *   signer: { signData(address: string, payloadHex: string): Promise<{ signature: string, key: string }> },
    *   pointers: ReturnType<import('./nostr-pointer.js').createNostrPointerStore>,
    *   ipfs: ReturnType<import('./ipfs-transport.js').createIpfsStore>,
-   *   pinner?: { pin(cid: string): Promise<{ status: string } | null>, unpin(cid: string): Promise<void> },
+   *   pinner?: { pin(cid: string): Promise<PinSummary>, unpin(cid: string): Promise<PinSummary> },
    *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void>, delete(key: string): Promise<void> },
    *   now?: () => number,
    *   retryDelaysMs?: number[],
@@ -91,18 +91,17 @@ export class VaultStorageService {
   }
 
   /**
-   * Asks the remote pinning service to keep the CID. Never throws: a failure is reported so the publish can continue.
+   * Asks every enabled pinning service to keep the CID. Never throws: failures are reported so the publish can continue.
    * @param {string} cid
-   * @returns {Promise<{ state: 'not-configured' | 'queued' | 'pinned' | 'failed', message?: string }>}
+   * @returns {Promise<{ state: string, services: Array<object> }>}
    */
   async #pinAfterUpload(cid) {
-    if (!this.#pinner) return { state: 'not-configured' };
+    if (!this.#pinner) return { state: 'not-configured', services: [] };
     try {
-      const result = await this.#pinner.pin(cid);
-      if (!result) return { state: 'not-configured' };
-      return { state: result.status === 'pinned' ? 'pinned' : 'queued' };
+      return await this.#pinner.pin(cid);
     } catch (error) {
-      return { state: 'failed', message: error instanceof Error ? error.message : 'Remote pinning failed.' };
+      const message = error instanceof Error ? error.message : 'Remote pinning failed.';
+      return { state: 'failed', services: [{ name: 'Pinning', state: 'failed', message, hint: '', httpStatus: null, body: '' }] };
     }
   }
 
@@ -123,12 +122,14 @@ export class VaultStorageService {
     } catch {
       // Best-effort: a failed unpin does not undo the deletion.
     }
+    let unpin = null;
     try {
-      if (cid) await this.#pinner?.unpin(cid);
+      if (cid) unpin = await this.#pinner?.unpin(cid) ?? null;
     } catch {
       // Best-effort: a remote service that keeps the pin still leaves the tombstone in place.
     }
     await this.destroy();
+    return { unpin };
   }
 
   /**
