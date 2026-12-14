@@ -2,8 +2,16 @@ import { create } from 'ipfs-http-client';
 import { IPFS_API_URL, IPFS_GATEWAY_URL } from './config.js';
 import { VaultDataNotFoundError, VaultPublishError } from './vault-errors.js';
 
-// Public gateways are read-only; uploads need an operator-run Kubo API (PUBLIC_IPFS_API_URL).
 export const DEFAULT_GATEWAY = IPFS_GATEWAY_URL;
+
+// Public gateways are read-only; tried in order after the configured gateway.
+export const FALLBACK_GATEWAYS = ['https://ipfs.io', 'https://dweb.link', 'https://w3s.link'];
+const GATEWAY_TIMEOUT_MS = 20000;
+
+/** @returns {string[]} the configured gateway first, then fallbacks, without duplicates */
+export function gatewayOrder(gateway = DEFAULT_GATEWAY) {
+  return [...new Set([gateway, ...FALLBACK_GATEWAYS].map((url) => url.replace(/\/+$/, '')))];
+}
 
 /**
  * Writes go through an operator-run Kubo API; public gateways are read-only.
@@ -15,6 +23,7 @@ export function createIpfsStore({
   client = apiUrl ? create({ url: apiUrl }) : null,
   fetchFn = fetch,
 } = {}) {
+  const gateways = gatewayOrder(gateway);
   return {
     /** @param {Uint8Array} bytes @returns {Promise<string>} CIDv1 */
     async add(bytes) {
@@ -26,16 +35,17 @@ export function createIpfsStore({
         throw new VaultPublishError('The IPFS node rejected the vault upload.');
       }
     },
-    /** @param {string} cid @returns {Promise<Uint8Array>} */
+    /** Tries each gateway in order and returns the first successful body. @param {string} cid @returns {Promise<Uint8Array>} */
     async fetchBytes(cid) {
-      let response;
-      try {
-        response = await fetchFn(`${gateway}/ipfs/${cid}`);
-      } catch {
-        throw new VaultDataNotFoundError();
+      for (const base of gateways) {
+        try {
+          const response = await fetchFn(`${base}/ipfs/${cid}`, { signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS) });
+          if (response.ok) return new Uint8Array(await response.arrayBuffer());
+        } catch {
+          // Try the next gateway.
+        }
       }
-      if (!response.ok) throw new VaultDataNotFoundError();
-      return new Uint8Array(await response.arrayBuffer());
+      throw new VaultDataNotFoundError();
     },
     /** @param {string} cid Removes only this node's pin; other nodes may still hold the block. */
     async unpin(cid) {

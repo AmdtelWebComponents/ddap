@@ -19,12 +19,24 @@ const PLAINTEXT_SCHEMA = 1;
 const COSE_SIGNATURE_INDEX = 3;
 const DEFAULT_RETRY_DELAYS_MS = [500, 1000, 2000];
 const TRANSIENT_ERRORS = [VaultNotFoundError, VaultDataNotFoundError, VaultUnavailableError];
+const UPLOAD_FAILED_MESSAGE = 'Upload failed – no node and no remote upload succeeded.';
+
+/**
+ * Compares the remote mirror with the Kubo write. 'mismatch' means the same bytes got a different CID, so the mirror cannot be reached through the pointer.
+ * @returns {{ state: 'synced' | 'mismatch' | 'failed' | 'not-configured' | 'primary', cid: string | null }}
+ */
+function backupStatus(nodeCid, remote) {
+  if (remote.ok && !nodeCid) return { state: 'primary', cid: remote.cid };
+  if (remote.ok) return { state: remote.cid === nodeCid ? 'synced' : 'mismatch', cid: remote.cid };
+  return { state: remote.attempts?.length ? 'failed' : 'not-configured', cid: null };
+}
 
 export class VaultStorageService {
   #signer;
   #pointers;
   #ipfs;
   #pinner;
+  #remoteUploader;
   #cache;
   #now;
   #retryDelaysMs;
@@ -36,7 +48,8 @@ export class VaultStorageService {
    *   signer: { signData(address: string, payloadHex: string): Promise<{ signature: string, key: string }> },
    *   pointers: ReturnType<import('./nostr-pointer.js').createNostrPointerStore>,
    *   ipfs: ReturnType<import('./ipfs-transport.js').createIpfsStore>,
-   *   pinner?: { pin(cid: string): Promise<PinSummary>, unpin(cid: string): Promise<PinSummary> },
+   *   pinner?: { pin(cid: string, options?: { skipIds?: string[] }): Promise<PinSummary>, unpin(cid: string): Promise<PinSummary> },
+   *   remoteUploader?: { upload(bytes: Uint8Array): Promise<{ ok: boolean, cid: string | null, via: string | null, attempts: Array<object> }> },
    *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void>, delete(key: string): Promise<void> },
    *   now?: () => number,
    *   retryDelaysMs?: number[],
@@ -47,6 +60,7 @@ export class VaultStorageService {
     pointers,
     ipfs,
     pinner = null,
+    remoteUploader = null,
     cache = createMemoryVaultCache(),
     now = Date.now,
     retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
@@ -55,6 +69,7 @@ export class VaultStorageService {
     this.#pointers = pointers;
     this.#ipfs = ipfs;
     this.#pinner = pinner;
+    this.#remoteUploader = remoteUploader;
     this.#cache = cache;
     this.#now = now;
     this.#retryDelaysMs = retryDelaysMs;
@@ -78,8 +93,8 @@ export class VaultStorageService {
       passphrase,
       kemPublicKey: keys.kem.publicKey,
     });
-    const cid = await this.#ipfs.add(packet);
-    const pin = await this.#pinAfterUpload(cid);
+    const { cid, upload } = await this.#storePacket(packet);
+    const pin = await this.#pinAfterUpload(cid, upload);
     const createdAt = Math.floor(this.#now() / 1000);
     const event = buildPointerEvent({ cid, secretKey: keys.secretKey, createdAt });
     // Stored locally before the relay write so a failed publish keeps the encrypted copy.
@@ -87,7 +102,48 @@ export class VaultStorageService {
 
     await this.#pointers.publishPointer(event);
     await this.#cache.put(keys.publicKey, { cid, packet, revision, updatedAt, createdAt, pending: false, force: false });
-    return { npub: keys.publicKey, cid, revision, updatedAt, eventId: event.id, pin };
+    return { npub: keys.publicKey, cid, revision, updatedAt, eventId: event.id, pin, upload };
+  }
+
+  /**
+   * Writes the packet to the Kubo node and mirrors it to the remote backup on every save.
+   * The Kubo CID is canonical when Kubo accepts the write; otherwise the backup CID is used.
+   * @param {Uint8Array} packet
+   * @returns {Promise<{ cid: string, upload: { source: 'local-node' | 'remote', via: string, remoteServiceId: string | null, backup: { state: string }, attempts: Array<object> } }>}
+   */
+  async #storePacket(packet) {
+    const attempts = [];
+    let nodeCid = null;
+    try {
+      nodeCid = await this.#ipfs.add(packet);
+    } catch (error) {
+      attempts.push({
+        id: 'local-node',
+        name: 'Local node',
+        state: 'failed',
+        message: error instanceof Error ? error.message : 'The local node failed.',
+        hint: '',
+        httpStatus: null,
+        body: '',
+      });
+    }
+    const remote = this.#remoteUploader
+      ? await this.#remoteUploader.upload(packet).catch(() => ({ ok: false, cid: null, via: null, serviceId: null, attempts: [] }))
+      : { ok: false, cid: null, via: null, serviceId: null, attempts: [] };
+    attempts.push(...(remote.attempts ?? []));
+
+    const cid = nodeCid ?? (remote.ok ? remote.cid : null);
+    if (!cid) throw Object.assign(new VaultPublishError(UPLOAD_FAILED_MESSAGE), { attempts });
+    return {
+      cid,
+      upload: {
+        source: nodeCid ? 'local-node' : 'remote',
+        via: nodeCid ? 'local node' : remote.via,
+        remoteServiceId: remote.ok ? remote.serviceId : null,
+        backup: backupStatus(nodeCid, remote),
+        attempts,
+      },
+    };
   }
 
   /**
@@ -95,10 +151,10 @@ export class VaultStorageService {
    * @param {string} cid
    * @returns {Promise<{ state: string, services: Array<object> }>}
    */
-  async #pinAfterUpload(cid) {
+  async #pinAfterUpload(cid, upload) {
     if (!this.#pinner) return { state: 'not-configured', services: [] };
     try {
-      return await this.#pinner.pin(cid);
+      return await this.#pinner.pin(cid, { skipIds: upload?.remoteServiceId ? [upload.remoteServiceId] : [] });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Remote pinning failed.';
       return { state: 'failed', services: [{ name: 'Pinning', state: 'failed', message, hint: '', httpStatus: null, body: '' }] };
@@ -365,6 +421,18 @@ export class VaultStorageService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Opens a vault by its CID through public gateways, without the Nostr pointer or any write.
+   * @param {string} walletAddress hex address @param {string} passphrase @param {string} cid
+   */
+  async recoverByCid(walletAddress, passphrase, cid) {
+    assertPassphrase(passphrase);
+    const keys = await this.#keysFor(walletAddress);
+    const packet = await this.#ipfs.fetchBytes(String(cid).trim());
+    const recovered = await this.#openPacket(packet, keys, passphrase);
+    return { ...recovered, cid: String(cid).trim(), source: 'ipfs-recovery', trusted: false, notice: 'Recovered by CID. The Nostr pointer was not checked.' };
   }
 
   /** @param {Uint8Array} packet @param {{ publicKey: string, kem: { secretKey: Uint8Array } }} keys @param {string} passphrase */

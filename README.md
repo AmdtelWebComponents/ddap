@@ -34,9 +34,18 @@ The development server normally runs at `http://localhost:4321`. `pnpm test` run
 
 Create a `.env` file in the project root (it is gitignored). All keys are optional:
 
-- `PUBLIC_IPFS_API_URL`: an operator-run Kubo API with write access. Required to publish a vault. Public gateways such as `https://ipfs.io` are read-only.
-- `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`).
+- `PUBLIC_IPFS_API_URL`: an operator-run Kubo API with write access. Optional when a remote upload service is configured (see below). Public gateways such as `https://ipfs.io` are read-only.
+- `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`). Reads try it first, then `dweb.link` and `w3s.link`. `recoverByCid` opens a vault from its CID with the wallet and passphrase, skipping the Nostr pointer and writing nothing.
 - `PUBLIC_NOSTR_RELAYS`: a comma-separated relay list that overrides the defaults in `src/lib/config.js`.
+
+### Optional remote upload (no local Kubo)
+
+Every save also mirrors the encrypted packet to the first enabled upload service. Kubo is canonical when it accepts the write, so the pointer uses its CID. When Kubo is missing or rejects the write, the backup CID is used. A backup CID that differs from Kubo's is reported as not in sync, and a failed backup does not block a save that Kubo accepted. Pinata uploads go into a public group named `closeby-vault`, which is created on first use. If the group call fails, the file is still uploaded without a group.
+
+- Pinata: uploads to `https://uploads.pinata.cloud/v3/files` with a JWT that has upload scope. A pin-only token does not work for upload.
+- Filebase: upload is not supported. Its upload API is S3-compatible (SigV4 with access and secret keys), so the service is reported as skipped.
+- Browser requests to the upload endpoint may be blocked by CORS. This is unverified against the live API.
+- The service that accepted the upload is not asked to pin the same CID again, so Pinata pin-by-CID (paid tier) is skipped after a Pinata upload. Other enabled services still pin. Pin failures never block the pointer.
 
 ### Optional remote pinning
 
@@ -49,7 +58,7 @@ Presets fill the name and endpoint only; you still enter the token:
 
 Enter the service root. The app adds `/pins` itself, so an endpoint ending in `/pins` is rejected.
 
-- Each save pins to every enabled service. Results are listed per service with the HTTP status, a short body excerpt, and a hint. Failures are logged to the console in the dev server.
+- Each save pins to every enabled service except the one that accepted the upload. Results are listed per service with the HTTP status, a short body excerpt, and a hint. Failures are logged to the console in the dev server.
 - Services are stored only in this browser's `localStorage` (key `closeby-pin-services`), never in the encrypted vault or the build. Any script running on this origin can read the tokens, so use tokens limited to pinning and remove them on shared devices. Services from the earlier single-endpoint prototype (`closeby-pin-service`) are not migrated.
 - Browsers may block direct calls from this origin to a provider's API (CORS). Such failures show as "could not be reached"; this is a browser limitation, not a bad token.
 - A pin failure does not block saving. If some services fail, the state is partial; other devices may not be able to load the vault until a service pins it.

@@ -21,7 +21,7 @@ function devLog(...args) {
   if (import.meta.env?.DEV) console.warn('[closeby pinning]', ...args);
 }
 
-function excerpt(text) {
+export function excerpt(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, BODY_EXCERPT_LIMIT);
 }
 
@@ -131,7 +131,7 @@ export function describePinSummary(pin) {
 }
 
 /** Builds a per-service failure record for the diagnostics list. */
-function failureRecord(service, error) {
+export function failureRecord(service, error) {
   const isServiceError = error instanceof PinServiceError;
   return {
     id: service.id,
@@ -149,10 +149,10 @@ function failureRecord(service, error) {
  * @param {{ readServices?: () => Array<{ id: string, name: string, endpoint: string, token: string, enabled: boolean }>, fetchFn?: typeof fetch, log?: (...args: any[]) => void }} [options]
  */
 export function createRemotePinner({ readServices = () => readPinServices(), fetchFn, log = devLog } = {}) {
-  const enabledServices = () => readServices().filter((service) => service.enabled);
+  const enabledServices = (skipIds) => readServices().filter((service) => service.enabled && !skipIds.includes(service.id));
 
-  async function forEachService(operation) {
-    return Promise.all(enabledServices().map(async (service) => {
+  async function forEachService(operation, skipIds = []) {
+    return Promise.all(enabledServices(skipIds).map(async (service) => {
       const client = createPinningClient({ endpoint: service.endpoint, token: service.token, fetchFn });
       try {
         return { id: service.id, name: service.name, ...(await operation(client)) };
@@ -165,12 +165,12 @@ export function createRemotePinner({ readServices = () => readPinServices(), fet
   }
 
   return {
-    /** @param {string} cid @returns {Promise<{ state: string, services: any[] }>} */
-    async pin(cid) {
+    /** @param {string} cid @param {{ skipIds?: string[] }} [options] Services that already hold the file, such as the upload target. @returns {Promise<{ state: string, services: any[] }>} */
+    async pin(cid, { skipIds = [] } = {}) {
       const services = await forEachService(async (client) => {
         const { status } = await client.pin(cid);
         return { state: status === 'pinned' ? 'pinned' : 'queued', status, message: '', hint: '', httpStatus: null, body: '' };
-      });
+      }, skipIds);
       return summarizePins(services);
     },
     /** Best-effort: removes the CID's pins from each enabled service. */

@@ -10,6 +10,7 @@ import { createIpfsStore } from '../lib/ipfs-transport.js';
 import { createNostrPointerStore } from '../lib/nostr-pointer.js';
 import { createRemotePinner, describePinSummary } from '../lib/pinning-service.js';
 import { addPinService, readPinServices, removePinService, setPinServiceEnabled } from '../lib/pin-settings.js';
+import { createRemoteUploader } from '../lib/remote-upload.js';
 import { CorruptPacketError, VaultDataNotFoundError, VaultNotFoundError, VaultUnavailableError, WrongPassphraseError } from '../lib/vault-errors.js';
 import { createIndexedDbVaultCache, createMemoryVaultCache } from '../lib/vault-cache.js';
 import { describeVaultTrust } from '../lib/vault-trust.js';
@@ -25,8 +26,21 @@ const vaultCache = globalThis.indexedDB ? createIndexedDbVaultCache() : createMe
 const vaultPointers = createNostrPointerStore();
 const vaultIpfs = createIpfsStore();
 const vaultPinner = createRemotePinner();
+const vaultUploader = createRemoteUploader();
 
-/** Converts a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
+const BACKUP_NOTES = {
+  synced: 'Backup copy in sync.',
+  mismatch: 'Backup copy has a different CID, so it is not in sync.',
+  failed: 'Backup copy failed to upload.',
+};
+
+/** Describes where the encrypted packet was stored and the backup state, for the save message. */
+function uploadNote(upload) {
+  const primary = upload?.source === 'local-node' ? 'Uploaded via local node.' : upload?.source === 'remote' ? `Uploaded via ${upload.via}.` : '';
+  return [primary, BACKUP_NOTES[upload?.backup?.state]].filter(Boolean).join(' ');
+}
+
+/** Maps a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
 function walletFailure(step) {
   return (error) => {
     const code = error?.code;
@@ -174,6 +188,7 @@ class ClosebyApp extends LitElement {
       pointers: vaultPointers,
       ipfs: vaultIpfs,
       pinner: vaultPinner,
+      remoteUploader: vaultUploader,
       cache: vaultCache,
     });
   }
@@ -345,7 +360,7 @@ class ClosebyApp extends LitElement {
       const result = await this.vaultService.encryptAndPublish({ schema: VAULT_DATA_SCHEMA, profile }, this.identity, passphrase, { force });
       this.syncState = 'synced';
       this.pendingWrite = false;
-      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${describePinSummary(result.pin)}` };
+      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${uploadNote(result.upload)} ${describePinSummary(result.pin)}` };
       this.pinReport = result.pin?.services ?? null;
       console.info(`Closeby vault: published revision ${result.revision} as ${result.cid} (pin: ${result.pin?.state})`);
     } catch (error) {
