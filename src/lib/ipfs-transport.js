@@ -5,7 +5,7 @@ import { VaultDataNotFoundError, VaultPublishError } from './vault-errors.js';
 export const DEFAULT_GATEWAY = IPFS_GATEWAY_URL;
 
 // Public gateways are read-only; tried in order after the configured gateway.
-export const FALLBACK_GATEWAYS = ['https://ipfs.io', 'https://dweb.link', 'https://w3s.link'];
+export const FALLBACK_GATEWAYS = ['https://ipfs.io', 'https://dweb.link', 'https://w3s.link', 'https://gateway.pinata.cloud'];
 const GATEWAY_TIMEOUT_MS = 20000;
 
 /** @returns {string[]} the configured gateway first, then fallbacks, without duplicates */
