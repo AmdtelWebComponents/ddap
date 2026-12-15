@@ -8,6 +8,9 @@ import { findCardanoWallets } from '../lib/wallet.js';
 import { bech32FromAddress, challengePayloadHex, createChallenge, verifyChallengeSignature } from '../lib/cardano-auth.js';
 import { createIpfsStore } from '../lib/ipfs-transport.js';
 import { createNostrPointerStore } from '../lib/nostr-pointer.js';
+import { createRemotePinner, describePinSummary } from '../lib/pinning-service.js';
+import { addPinService, readPinServices, removePinService, setPinServiceEnabled } from '../lib/pin-settings.js';
+import { createRemoteUploader } from '../lib/remote-upload.js';
 import { CorruptPacketError, VaultDataNotFoundError, VaultNotFoundError, VaultUnavailableError, WrongPassphraseError } from '../lib/vault-errors.js';
 import { createIndexedDbVaultCache, createMemoryVaultCache } from '../lib/vault-cache.js';
 import { describeVaultTrust } from '../lib/vault-trust.js';
@@ -22,8 +25,22 @@ const VAULT_DATA_SCHEMA = 1;
 const vaultCache = globalThis.indexedDB ? createIndexedDbVaultCache() : createMemoryVaultCache();
 const vaultPointers = createNostrPointerStore();
 const vaultIpfs = createIpfsStore();
+const vaultPinner = createRemotePinner();
+const vaultUploader = createRemoteUploader();
 
-/** Converts a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
+const BACKUP_NOTES = {
+  synced: 'Backup copy in sync.',
+  mismatch: 'Backup copy has a different CID, so it is not in sync.',
+  failed: 'Backup copy failed to upload.',
+};
+
+/** Describes where the encrypted packet was stored and the backup state, for the save message. */
+function uploadNote(upload) {
+  const primary = upload?.source === 'local-node' ? 'Uploaded via local node.' : upload?.source === 'remote' ? `Uploaded via ${upload.via}.` : '';
+  return [primary, BACKUP_NOTES[upload?.backup?.state]].filter(Boolean).join(' ');
+}
+
+/** Maps a CIP-30 rejection, which is a plain { code, info } object rather than an Error, into a readable Error. */
 function walletFailure(step) {
   return (error) => {
     const code = error?.code;
@@ -42,7 +59,7 @@ class ClosebyApp extends LitElement {
     syncState: { state: true }, pendingWrite: { state: true },
     busy: { state: true }, error: { state: true }, notice: { state: true },
     menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true },
-    accountLabel: { state: true }, avatarWarning: { state: true },
+    accountLabel: { state: true }, avatarWarning: { state: true }, pinServices: { state: true }, pinReport: { state: true },
   };
 
   // Held in memory until lock, disconnect, or reload; JavaScript strings cannot be zeroed.
@@ -81,6 +98,8 @@ class ClosebyApp extends LitElement {
     this.steps = emptySteps();
     this.accountLabel = '';
     this.avatarWarning = '';
+    this.pinServices = readPinServices();
+    this.pinReport = null;
   }
 
   createRenderRoot() { return this; }
@@ -168,8 +187,36 @@ class ClosebyApp extends LitElement {
       signer: { signData: (address, payloadHex) => api.signData(address, payloadHex).catch(walletFailure('Signing the vault key')) },
       pointers: vaultPointers,
       ipfs: vaultIpfs,
+      pinner: vaultPinner,
+      remoteUploader: vaultUploader,
       cache: vaultCache,
     });
+  }
+
+  /** Adds a pinning service on this device only. The token is never shown again after saving. */
+  addPinService(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    try {
+      this.pinServices = addPinService({ name: data.get('name'), endpoint: data.get('endpoint'), token: data.get('token') });
+      form.reset();
+      this.error = '';
+      this.notice = 'Pinning service added on this device. It applies to the next publish.';
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Could not add the pinning service.';
+    }
+  }
+
+  togglePinService(id) {
+    const service = this.pinServices.find((entry) => entry.id === id);
+    if (!service) return;
+    this.pinServices = setPinServiceEnabled(id, !service.enabled);
+  }
+
+  removePinService(id) {
+    this.pinServices = removePinService(id);
+    this.notice = 'Pinning service removed from this device.';
   }
 
   saveAccountLabel(event) {
@@ -313,8 +360,9 @@ class ClosebyApp extends LitElement {
       const result = await this.vaultService.encryptAndPublish({ schema: VAULT_DATA_SCHEMA, profile }, this.identity, passphrase, { force });
       this.syncState = 'synced';
       this.pendingWrite = false;
-      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}.` };
-      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid}`);
+      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${uploadNote(result.upload)} ${describePinSummary(result.pin)}` };
+      this.pinReport = result.pin?.services ?? null;
+      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid} (pin: ${result.pin?.state})`);
     } catch (error) {
       // Only an unreachable network keeps the change on this device. Other failures (wrong passphrase, refused overwrite) surface.
       if (!(error instanceof VaultUnavailableError)) throw error;
