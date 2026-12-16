@@ -38,6 +38,23 @@ Create a `.env` file in the project root (it is gitignored). All keys are option
 - `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`), or a comma-separated list. Dedicated `*.mypinata.cloud` gateways are tried first, then the other configured gateways, then `ipfs.io`, `dweb.link`, `w3s.link`, and `gateway.pinata.cloud`. Public gateways are unreliable from the browser: they often lack CORS headers for app origins or rate limit, so a dedicated gateway (or a local Kubo) is needed for reliable reads when no local node is running. `recoverByCid` opens a vault from its CID with the wallet and passphrase, skipping the Nostr pointer and writing nothing.
 - `PUBLIC_NOSTR_RELAYS`: a comma-separated relay list that overrides the defaults in `src/lib/config.js`.
 
+### Cloudflare R2 storage (recommended free-tier option)
+
+Cloudflare R2 is the recommended default backend. Pick it in the vault panel's storage settings and enter the endpoint, region (default `auto`), bucket, access key ID, and secret access key. The app stores the encrypted packet in the bucket through its S3 API, signed with SigV4. The Nostr pointer then names the backend and object key (`{storage: 'r2', locator}`). Objects are named by the SHA-256 of the packet, so the bucket holds no wallet address or profile fields. Saves fail with a clear message until R2 is fully set up; they do not fall back to IPFS.
+
+Local export is the offline fallback. Use the vault panel's backup section to download an encrypted backup file. It needs the passphrase to open and works without any remote backend. Import it on a device that has no copy of the vault. Choosing local-only keeps saves on this device and publishes nothing to the network.
+
+Setup (free tier; check Cloudflare's current R2 limits before relying on it):
+
+1. In the Cloudflare dashboard, open R2 Object Storage and create a private bucket, for example `closeby-vaults`. Do not enable public access.
+2. Note your account ID. The S3 endpoint is `https://<account-id>.r2.cloudflarestorage.com`, and the region is `auto`.
+3. Under R2, create an API token with Object Read and Write, limited to that bucket. Copy the Access Key ID and the Secret Access Key. The secret is shown once.
+4. In the bucket settings, add a CORS policy that allows your app origin (for example `http://localhost:4321` and your deployed https origin), methods `GET` and `PUT` (add `HEAD` if needed), and allowed headers `authorization`, `content-type`, `x-amz-content-sha256`, and `x-amz-date`.
+
+The credentials are user secrets. They are entered on each device and kept in that browser's `localStorage` in plaintext, never in `PUBLIC_*` variables, the build, or the encrypted vault. Use a token scoped to one bucket, and remove it from the settings panel on shared devices.
+
+Limits: the app cannot delete R2 objects yet. Deleting a vault writes a tombstone that hides it from every device, but the encrypted packet remains in the bucket until you remove it in the dashboard. A lost passphrase still makes the vault unrecoverable.
+
 ### Optional remote upload (no local Kubo)
 
 Every save also mirrors the encrypted packet to the first enabled upload service. Kubo is canonical when it accepts the write, so the pointer uses its CID. When Kubo is missing or rejects the write, the backup CID is used. A backup CID that differs from Kubo's is reported as not in sync, and a failed backup does not block a save that Kubo accepted. Pinata uploads go into a public group named `closeby-vault`, which is created on first use. If the group call fails, the file is still uploaded without a group.

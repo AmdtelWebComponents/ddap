@@ -18,6 +18,7 @@ import { canWriteAnyway, writeBlockedReason, WRITE_ANYWAY_PHRASE } from '../lib/
 import { MIN_PASSPHRASE_LENGTH, VaultStorageService } from '../lib/vault-storage-service.js';
 import { emptySteps, failPendingSteps, setStep } from '../lib/connect-steps.js';
 import { readAccountLabel, writeAccountLabel } from '../lib/account-label.js';
+import { describeStorage, normalizeStorageSettings, readStorageSettings, storageConfigFrom, writeStorageSettings } from '../lib/storage-settings.js';
 
 const VAULT_DATA_SCHEMA = 1;
 
@@ -60,6 +61,7 @@ class ClosebyApp extends LitElement {
     busy: { state: true }, error: { state: true }, notice: { state: true },
     menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true }, stepDetails: { state: true },
     accountLabel: { state: true }, avatarWarning: { state: true }, pinServices: { state: true }, pinReport: { state: true },
+    storageSettings: { state: true }, lastWrite: { state: true },
   };
 
   // Held in memory until lock, disconnect, or reload; JavaScript strings cannot be zeroed.
@@ -102,9 +104,16 @@ class ClosebyApp extends LitElement {
     this.avatarWarning = '';
     this.pinServices = readPinServices();
     this.pinReport = null;
+    this.storageSettings = readStorageSettings();
+    this.lastWrite = null;
   }
 
   createRenderRoot() { return this; }
+
+  /** The write lock treats local-only saves differently; see canWrite in vault-sync. */
+  get storageBackend() {
+    return this.storageSettings.backend;
+  }
 
   navigate(view) {
     this.view = view;
@@ -167,6 +176,7 @@ class ClosebyApp extends LitElement {
   /** Picks the first vault screen. Unreachable relays fall back to unlock, which reports the network error. */
   async probeVaultStatus(service, address) {
     try {
+      if (await service.hasLocalCopy(address)) return 'locked';
       if (await service.hasVault(address, { onStep: this.#onStep })) return 'locked';
       this.notice = 'No vault exists for this wallet yet. Create one with a new passphrase.';
       return 'create';
@@ -186,7 +196,7 @@ class ClosebyApp extends LitElement {
 
   /** @param {{ signData: Function }} api CIP-30 API for the connected wallet */
   createVaultService(api) {
-    return new VaultStorageService({
+    const service = new VaultStorageService({
       signer: { signData: (address, payloadHex) => api.signData(address, payloadHex).catch(walletFailure('Signing the vault key')) },
       pointers: vaultPointers,
       ipfs: vaultIpfs,
@@ -194,6 +204,40 @@ class ClosebyApp extends LitElement {
       remoteUploader: vaultUploader,
       cache: vaultCache,
     });
+    try {
+      service.configureStorage(storageConfigFrom(this.storageSettings));
+    } catch {
+      // Unusable saved settings: keep the backend choice so a save reports the missing setup.
+      service.configureStorage({ backend: this.storageSettings.backend, objectStore: null });
+    }
+    return service;
+  }
+
+  /** Saves storage settings on this device. Secrets stay in this browser and are never sent to a server. */
+  saveStorageSettings(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    try {
+      const settings = normalizeStorageSettings({
+        backend: data.get('backend'),
+        r2: {
+          endpoint: data.get('endpoint'),
+          region: data.get('region'),
+          bucket: data.get('bucket'),
+          accessKeyId: data.get('accessKeyId'),
+          secretAccessKey: data.get('secretAccessKey'),
+        },
+      }, this.storageSettings);
+      writeStorageSettings(settings);
+      this.storageSettings = settings;
+      this.vaultService?.configureStorage(storageConfigFrom(settings));
+      form.querySelector('[name=secretAccessKey]').value = '';
+      this.error = '';
+      this.notice = `Saved on this device. Saves now go to ${describeStorage(settings).label}.`;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Could not save storage settings.';
+    }
   }
 
   /** Adds a pinning service on this device only. The token is never shown again after saving. */
@@ -340,6 +384,49 @@ class ClosebyApp extends LitElement {
     }, 'Could not delete the vault. Try again.');
   }
 
+  /** Downloads the encrypted device copy. Needs no passphrase and no remote backend. */
+  async exportVault() {
+    await this.withBusy(async () => {
+      const backup = await this.vaultService.exportVault(this.identity);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'closeby-vault-backup.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.notice = 'Encrypted backup downloaded. You still need the passphrase to open it.';
+    }, 'Could not export the vault. Try again.');
+  }
+
+  /** Imports an encrypted backup when this device has no copy, then saves it through the configured backend. */
+  async importVault(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const file = data.get('file');
+    const passphrase = String(data.get('passphrase') || '');
+    if (!(file instanceof File) || file.size === 0) {
+      this.error = 'Choose a backup file.';
+      return;
+    }
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      this.error = `Use the vault passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters).`;
+      return;
+    }
+    await this.withBusy(async () => {
+      if (await this.vaultService.hasLocalCopy(this.identity)) {
+        throw new Error('This device already has a vault for this address. Unlock it instead.');
+      }
+      const { vault } = await this.vaultService.openExport(this.identity, passphrase, await file.text());
+      if (vault?.schema !== VAULT_DATA_SCHEMA) throw new Error('Unsupported vault contents.');
+      await this.persistVault(normalizeProfile(vault.profile, { requireDisplayName: false }), passphrase);
+      form.reset();
+      this.notice = 'Backup imported and saved.';
+    }, 'Could not import the backup. Try again.');
+  }
+
   async saveProfile(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -361,20 +448,35 @@ class ClosebyApp extends LitElement {
 
   /** Encrypts and publishes the vault through VaultStorageService; the only write path. */
   async persistVault(profile, passphrase = this.#passphrase, { force = false } = {}) {
+    const label = describeStorage(this.storageSettings).label;
     try {
       const result = await this.vaultService.encryptAndPublish({ schema: VAULT_DATA_SCHEMA, profile }, this.identity, passphrase, { force });
-      this.syncState = 'synced';
-      this.pendingWrite = false;
-      this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${uploadNote(result.upload)} ${describePinSummary(result.pin)}` };
-      this.pinReport = result.pin?.services ?? null;
-      console.info(`Closeby vault: published revision ${result.revision} as ${result.cid} (pin: ${result.pin?.state})`);
+      if (result.published === false) {
+        // Local-only backend: the device copy is the copy. Nothing is pending for the network.
+        this.syncState = 'local-only';
+        this.pendingWrite = false;
+        this.vaultTrust = { trusted: false, text: 'Saved on this device only. Other devices will not see this change.' };
+        this.pinReport = null;
+        this.lastWrite = { ok: true, message: `Saved on this device only as revision ${result.revision}.` };
+      } else {
+        this.syncState = 'synced';
+        this.pendingWrite = false;
+        this.vaultTrust = { trusted: true, text: `Saved as revision ${result.revision}. ${uploadNote(result.upload)} ${describePinSummary(result.pin)}` };
+        this.pinReport = result.pin?.services ?? null;
+        this.lastWrite = { ok: true, message: `Saved to ${label} as revision ${result.revision}.` };
+        console.info(`Closeby vault: published revision ${result.revision} as ${result.cid ?? result.locator} (pin: ${result.pin?.state})`);
+      }
     } catch (error) {
       // Only an unreachable network keeps the change on this device. Other failures (wrong passphrase, refused overwrite) surface.
-      if (!(error instanceof VaultUnavailableError)) throw error;
+      if (!(error instanceof VaultUnavailableError)) {
+        this.lastWrite = { ok: false, message: error instanceof Error ? error.message : 'Save failed.' };
+        throw error;
+      }
       // The service keeps the change on this device as pending; it publishes after a successful sync.
       this.syncState = 'local-only';
       this.pendingWrite = true;
       this.vaultTrust = { trusted: false, text: 'Saved on this device only. It will publish after a successful sync.' };
+      this.lastWrite = { ok: false, message: `Not published to ${label}. Saved on this device; it publishes after a successful sync.` };
     }
     this.#passphrase = passphrase;
     this.profile = profile;
@@ -406,7 +508,7 @@ class ClosebyApp extends LitElement {
       this.error = `Type ${WRITE_ANYWAY_PHRASE} to confirm.`;
       return;
     }
-    if (!canWriteAnyway({ syncState: this.syncState, hasLocalCopy: this.vaultStatus === 'unlocked' }) || !this.#passphrase) return;
+    if (!canWriteAnyway({ syncState: this.syncState, hasLocalCopy: this.vaultStatus === 'unlocked', storageBackend: this.storageBackend }) || !this.#passphrase) return;
     await this.withBusy(async () => {
       await this.persistVault(this.profile, this.#passphrase, { force: true });
       form.reset();

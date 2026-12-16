@@ -5,6 +5,7 @@ import { canWriteAnyway, writeBlockedReason, WRITE_ANYWAY_PHRASE, WRITE_ANYWAY_W
 import { renderAddress } from "./address.js";
 import { PIN_PRESETS } from "../../lib/pin-settings.js";
 import { publicGatewayNote } from "../../lib/connect-steps.js";
+import { renderBackupSection, renderStoragePanel } from "./storage.js";
 
 const SYNC_LABELS = {
   none: 'No network copy yet',
@@ -23,7 +24,7 @@ function syncSection(app) {
       ${blocked ? html`<p class="muted small">${blocked}</p>` : nothing}
       ${showRetry ? html`<button class="button button-plain" type="button" ?disabled=${app.busy} @click=${app.retrySync}>Retry sync</button>` : nothing}
       ${app.pendingWrite ? html`<button class="button button-plain" type="button" ?disabled=${app.busy} @click=${app.publishPendingChange}>Publish pending change</button>` : nothing}
-      ${canWriteAnyway({ syncState: app.syncState, hasLocalCopy: true }) ? writeAnywayForm(app) : nothing}
+      ${canWriteAnyway({ syncState: app.syncState, hasLocalCopy: true, storageBackend: app.storageBackend }) ? writeAnywayForm(app) : nothing}
     </div>`;
 }
 
@@ -53,7 +54,7 @@ export function renderVaultPanel(app) {
     <section class="vault-panel" aria-labelledby="vault-heading">
       <h3 id="vault-heading">${icon(LockKeyhole)} Your vault</h3>
       ${app.identity ? html`<div class="vault-address"><p class="small"><strong>${app.accountLabel || 'Unnamed account'}</strong> <span class="muted">${app.connectedWallet || 'Wallet'}</span></p>${renderAddress(app, bech32FromAddress(app.identity), 'Vault address')}${accountLabelForm(app)}${app.copyMessage ? html`<p class="copy-status" role="status">${app.copyMessage}</p>` : nothing}</div>` : nothing}
-      <p class="muted small">Your profile is encrypted with your passphrase, stored on IPFS, and pointed to by a signed Nostr event. Each wallet address has its own vault and does not merge profiles with other wallets.</p>
+      <p class="muted small">Your profile is encrypted with your passphrase, saved to the storage backend you choose (Cloudflare R2 by default), and pointed to by a signed Nostr event. Each wallet address has its own vault and does not merge profiles with other wallets.</p>
       ${app.verification ? html`<p class="muted small">${app.verification}</p>` : nothing}
       ${app.vaultTrust ? html`<p class="muted small" role="status">${app.vaultTrust.text}</p>` : nothing}
       ${gatewayNote(app)}
@@ -64,6 +65,8 @@ export function renderVaultPanel(app) {
       ${app.vaultStatus === 'unlocked' ? syncSection(app) : nothing}
       ${app.notice ? html`<p class="copy-status" role="status">${app.notice}</p>` : nothing}
       ${app.error ? html`<p class="error" role="alert">${app.error}</p>` : nothing}
+      ${renderStoragePanel(app)}
+      ${renderBackupSection(app)}
       ${pinSection(app)}
       ${app.vaultStatus === 'locked' || app.vaultStatus === 'unlocked' ? deleteSection(app) : nothing}
     </section>`;

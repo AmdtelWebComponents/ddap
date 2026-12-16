@@ -5,7 +5,10 @@ import { VaultUnavailableError } from './vault-errors.js';
 // Parameterized replaceable kind: relays keep only the latest pointer per author and d-tag.
 export const POINTER_KIND = 30078;
 export const POINTER_D_TAG = 'closeby-vault';
-export const POINTER_VERSION = '1.0.0';
+export const POINTER_VERSION = '2.0.0';
+// Pointers written before storage backends were named carry only a CID; they are read as IPFS.
+const LEGACY_POINTER_VERSION = '1.0.0';
+export const STORAGE_BACKENDS = ['ipfs', 'r2', 's3', 'local'];
 export const DEFAULT_RELAYS = NOSTR_RELAYS;
 // Hard cap for one pointer lookup, across all relays.
 export const QUERY_TIMEOUT_MS = 4000;
@@ -13,14 +16,16 @@ export const QUERY_TIMEOUT_MS = 4000;
 export const QUORUM_GRACE_MS = 800;
 
 /**
- * @param {{ cid: string, secretKey: Uint8Array, createdAt: number }} input
+ * @param {{ storage: string, locator: string, secretKey: Uint8Array, createdAt: number }} input
  */
-export function buildPointerEvent({ cid, secretKey, createdAt }) {
+export function buildPointerEvent({ storage, locator, secretKey, createdAt }) {
+  if (!STORAGE_BACKENDS.includes(storage)) throw new Error(`Unknown storage backend: ${storage}`);
+  if (typeof locator !== 'string' || locator.length === 0) throw new Error('A pointer needs a locator.');
   return finalizeEvent({
     kind: POINTER_KIND,
     created_at: createdAt,
     tags: [['d', POINTER_D_TAG]],
-    content: JSON.stringify({ cid, version: POINTER_VERSION }),
+    content: JSON.stringify({ storage, locator, version: POINTER_VERSION }),
   }, secretKey);
 }
 
@@ -44,10 +49,17 @@ function parsePointer(event, publicKey) {
   } catch {
     return null;
   }
-  if (content?.version !== POINTER_VERSION) return null;
+  const known = content?.version === POINTER_VERSION || content?.version === LEGACY_POINTER_VERSION;
+  if (!known) return null;
   if (content.deleted === true) return { deleted: true, createdAt: event.created_at };
-  if (typeof content.cid !== 'string') return null;
-  return { deleted: false, cid: content.cid, createdAt: event.created_at };
+  if (content.version === LEGACY_POINTER_VERSION) {
+    if (typeof content.cid !== 'string') return null;
+    return { deleted: false, storage: 'ipfs', locator: content.cid, cid: content.cid, createdAt: event.created_at };
+  }
+  if (!STORAGE_BACKENDS.includes(content.storage)) return null;
+  if (typeof content.locator !== 'string' || content.locator.length === 0) return null;
+  const cid = content.storage === 'ipfs' ? content.locator : null;
+  return { deleted: false, storage: content.storage, locator: content.locator, cid, createdAt: event.created_at };
 }
 
 /**
