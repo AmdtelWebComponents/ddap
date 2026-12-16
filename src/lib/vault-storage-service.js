@@ -226,13 +226,14 @@ export class VaultStorageService {
       return this.#localFallback(cached, keys, passphrase);
     }
 
-    let packet;
+    let fetched;
     try {
-      packet = await this.#step(onStep, 'blob', () => this.#retry(() => this.#ipfs.fetchBytes(pointer.cid)));
+      fetched = await this.#fetchPacket(pointer.cid, onStep);
     } catch (error) {
       if (!cached || !TRANSIENT_ERRORS.some((ErrorType) => error instanceof ErrorType)) throw error;
       return this.#localFallback(cached, keys, passphrase);
     }
+    const packet = fetched.bytes;
 
     const remote = await this.#step(onStep, 'decrypt', () => this.#openPacket(packet, keys, passphrase));
     const remoteVersion = { revision: remote.revision, createdAt: pointer.createdAt };
@@ -248,7 +249,7 @@ export class VaultStorageService {
     if (!cached || compareVersions(cached, remoteVersion) < 0) {
       await this.#cache.put(keys.publicKey, { cid: pointer.cid, packet, revision: remote.revision, updatedAt: remote.updatedAt, createdAt: pointer.createdAt, pending: false });
     }
-    return { ...remote, cid: pointer.cid, source: 'nostr-ipfs', trusted: true };
+    return { ...remote, cid: pointer.cid, source: 'nostr-ipfs', trusted: true, retrieval: { gateway: fetched.gateway, dedicated: fetched.dedicated } };
   }
 
   /** @param {{ packet: Uint8Array }} cached */
@@ -302,13 +303,14 @@ export class VaultStorageService {
       return { state: 'local-only', ...localFields(cached) };
     }
 
-    let packet;
+    let fetched;
     try {
-      packet = await this.#step(onStep, 'blob', () => this.#retry(() => this.#ipfs.fetchBytes(pointer.cid)));
+      fetched = await this.#fetchPacket(pointer.cid, onStep);
     } catch (error) {
       if (!cached || !TRANSIENT_ERRORS.some((ErrorType) => error instanceof ErrorType)) throw error;
       return { state: 'local-only', ...localFields(cached) };
     }
+    const packet = fetched.bytes;
     let remote;
     try {
       remote = await this.#step(onStep, 'decrypt', () => this.#openPacket(packet, keys, passphrase));
@@ -316,7 +318,7 @@ export class VaultStorageService {
       if (!cached) throw error;
       return { state: 'unreadable', ...localFields(cached) };
     }
-    const remoteFields = { cid: pointer.cid, revision: remote.revision, updatedAt: remote.updatedAt };
+    const remoteFields = { cid: pointer.cid, revision: remote.revision, updatedAt: remote.updatedAt, retrieval: { gateway: fetched.gateway, dedicated: fetched.dedicated } };
     const remoteVersion = { revision: remote.revision, createdAt: pointer.createdAt };
 
     if (cached?.pending) {
@@ -389,6 +391,29 @@ export class VaultStorageService {
       onStep?.('pointer', 'error');
       throw error;
     }
+  }
+
+  /**
+   * Fetches the packet and reports the gateway that served it, or every failure, on the blob step.
+   * @param {string} cid @param {Function | undefined} onStep
+   * @returns {Promise<{ bytes: Uint8Array, gateway: string | null, dedicated: boolean }>}
+   */
+  async #fetchPacket(cid, onStep) {
+    onStep?.('blob', 'pending');
+    try {
+      const fetched = await this.#retry(() => this.#fetchWithSource(cid));
+      onStep?.('blob', 'success', { gateway: fetched.gateway, dedicated: fetched.dedicated });
+      return fetched;
+    } catch (error) {
+      onStep?.('blob', 'error', { failures: error?.failures ?? [] });
+      throw error;
+    }
+  }
+
+  /** Stores without source reporting still work through fetchBytes. */
+  #fetchWithSource(cid) {
+    if (this.#ipfs.fetchBytesWithSource) return this.#ipfs.fetchBytesWithSource(cid);
+    return this.#ipfs.fetchBytes(cid).then((bytes) => ({ bytes, gateway: null, dedicated: false }));
   }
 
   /** @template T @param {Function | undefined} onStep @param {string} id @param {() => Promise<T>} task */

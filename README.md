@@ -35,7 +35,7 @@ The development server normally runs at `http://localhost:4321`. `pnpm test` run
 Create a `.env` file in the project root (it is gitignored). All keys are optional:
 
 - `PUBLIC_IPFS_API_URL`: an operator-run Kubo API with write access. Optional when a remote upload service is configured (see below). Public gateways such as `https://ipfs.io` are read-only.
-- `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`). Reads try it first, then `dweb.link` and `w3s.link`. `recoverByCid` opens a vault from its CID with the wallet and passphrase, skipping the Nostr pointer and writing nothing.
+- `PUBLIC_IPFS_GATEWAY_URL`: the read gateway (default `https://ipfs.io`), or a comma-separated list. Dedicated `*.mypinata.cloud` gateways are tried first, then the other configured gateways, then `ipfs.io`, `dweb.link`, `w3s.link`, and `gateway.pinata.cloud`. Public gateways are unreliable from the browser: they often lack CORS headers for app origins or rate limit, so a dedicated gateway (or a local Kubo) is needed for reliable reads when no local node is running. `recoverByCid` opens a vault from its CID with the wallet and passphrase, skipping the Nostr pointer and writing nothing.
 - `PUBLIC_NOSTR_RELAYS`: a comma-separated relay list that overrides the defaults in `src/lib/config.js`.
 
 ### Optional remote upload (no local Kubo)

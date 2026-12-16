@@ -7,6 +7,8 @@ import {
   hasStepActivity,
   hasStepError,
   setStep,
+  describeRetrieval,
+  publicGatewayNote,
 } from '../src/lib/connect-steps.js';
 
 test('starts with every stage idle, in display order', () => {
@@ -32,4 +34,17 @@ test('a failure marks only the pending stage as errored', () => {
   assert.equal(failed.wallet, 'success');
   assert.equal(hasStepError(failed), true);
   assert.equal(hasStepError(steps), false);
+});
+
+test('describes the serving gateway, or every failure, for the blob stage', () => {
+  assert.equal(describeRetrieval({ gateway: 'https://x.mypinata.cloud', dedicated: true }), 'Retrieved via dedicated gateway (https://x.mypinata.cloud)');
+  assert.equal(describeRetrieval({ gateway: 'https://ipfs.io', dedicated: false }), 'Retrieved via public gateway (https://ipfs.io)');
+  assert.equal(describeRetrieval({ failures: [{ gateway: 'https://ipfs.io', reason: 'HTTP 429' }] }), 'All gateways failed: https://ipfs.io (HTTP 429)');
+  assert.equal(describeRetrieval(null), '');
+});
+
+test('warns only when a public gateway served the vault', () => {
+  assert.notEqual(publicGatewayNote({ gateway: 'https://ipfs.io', dedicated: false }), '');
+  assert.equal(publicGatewayNote({ gateway: 'https://x.mypinata.cloud', dedicated: true }), '');
+  assert.equal(publicGatewayNote(undefined), '');
 });

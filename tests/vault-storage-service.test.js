@@ -49,6 +49,19 @@ test('publishes an encrypted vault and resolves it on a fresh device with the sa
   strictEqual(JSON.stringify(resolved.vault), JSON.stringify(vault));
 });
 
+test('reports the gateway that served the packet on the blob step', async () => {
+  const wallet = createFakeWallet(1);
+  const network = createFakeNetwork();
+  await serviceFor(wallet, network).encryptAndPublish(vault, wallet.address, passphrase);
+
+  const steps = [];
+  const resolved = await serviceFor(createFakeWallet(1), network).resolveAndDecrypt(wallet.address, passphrase, {
+    onStep: (id, status, detail) => steps.push({ id, status, detail }),
+  });
+  deepStrictEqual(resolved.retrieval, { gateway: 'https://gateway.test', dedicated: false });
+  deepStrictEqual(steps.find((step) => step.id === 'blob' && step.status === 'success').detail, { gateway: 'https://gateway.test', dedicated: false });
+});
+
 test('publishes a Nostr pointer signed by the derived npub with only the CID and version', async () => {
   const wallet = createFakeWallet(1);
   const network = createFakeNetwork();

@@ -17,6 +17,44 @@ test('gatewayOrder puts the configured gateway first and drops duplicates', () =
   assert.deepEqual(order.slice(1), FALLBACK_GATEWAYS.filter((url) => url !== 'https://ipfs.io'));
 });
 
+test('gatewayOrder puts dedicated Pinata gateways first, in configured order', () => {
+  const order = gatewayOrder('https://ipfs.io, https://first.mypinata.cloud/, https://second.mypinata.cloud');
+  assert.deepEqual(order.slice(0, 4), ['https://first.mypinata.cloud', 'https://second.mypinata.cloud', 'https://ipfs.io', 'https://dweb.link']);
+  assert.deepEqual(order, [...new Set(order)]);
+});
+
+test('fetchBytesWithSource moves past a CORS-blocked dedicated gateway and reports the server', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const fetchFn = async (url) => {
+    if (url.startsWith('https://dedicated.mypinata.cloud/')) throw new TypeError('Failed to fetch');
+    return new Response(new Uint8Array([1, 2]));
+  };
+  const store = createIpfsStore({ client: null, gateway: 'https://dedicated.mypinata.cloud', fetchFn });
+
+  const result = await store.fetchBytesWithSource('bafyc');
+
+  assert.deepEqual([...result.bytes], [1, 2]);
+  assert.equal(result.gateway, 'https://ipfs.io');
+  assert.equal(result.dedicated, false);
+});
+
+test('a failed read lists each gateway failure and the last error', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const fetchFn = async (url) => {
+    if (url.startsWith('https://dedicated.mypinata.cloud/')) throw new TypeError('Failed to fetch');
+    return new Response(null, { status: 429 });
+  };
+  const store = createIpfsStore({ client: null, gateway: 'https://dedicated.mypinata.cloud', fetchFn });
+
+  await assert.rejects(store.fetchBytesWithSource('bafyd'), (error) => {
+    assert.ok(error instanceof VaultDataNotFoundError);
+    assert.equal(error.failures[0].reason, 'Failed to fetch');
+    assert.equal(error.failures.length, gatewayOrder('https://dedicated.mypinata.cloud').length);
+    assert.equal(error.failures.at(-1).reason, 'HTTP 429');
+    return true;
+  });
+});
+
 test('fetchBytes falls through failing gateways to the next one', async () => {
   const seen = [];
   const fetchFn = async (url) => {

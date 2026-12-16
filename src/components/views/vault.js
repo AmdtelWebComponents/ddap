@@ -4,6 +4,7 @@ import { bech32FromAddress } from "../../lib/cardano-auth.js";
 import { canWriteAnyway, writeBlockedReason, WRITE_ANYWAY_PHRASE, WRITE_ANYWAY_WARNING } from "../../lib/vault-sync.js";
 import { renderAddress } from "./address.js";
 import { PIN_PRESETS } from "../../lib/pin-settings.js";
+import { publicGatewayNote } from "../../lib/connect-steps.js";
 
 const SYNC_LABELS = {
   none: 'No network copy yet',
@@ -41,6 +42,11 @@ function writeAnywayForm(app) {
 
 const icon = (node) => createElement(node, { class: "icon", "aria-hidden": "true" });
 
+function gatewayNote(app) {
+  const note = app.vaultStatus === 'unlocked' ? publicGatewayNote(app.stepDetails?.blob) : '';
+  return note ? html`<p class="muted small" role="status">${note}</p>` : nothing;
+}
+
 export function renderVaultPanel(app) {
   if (app.vaultStatus === 'none') return nothing;
   return html`
@@ -50,6 +56,7 @@ export function renderVaultPanel(app) {
       <p class="muted small">Your profile is encrypted with your passphrase, stored on IPFS, and pointed to by a signed Nostr event. Each wallet address has its own vault and does not merge profiles with other wallets.</p>
       ${app.verification ? html`<p class="muted small">${app.verification}</p>` : nothing}
       ${app.vaultTrust ? html`<p class="muted small" role="status">${app.vaultTrust.text}</p>` : nothing}
+      ${gatewayNote(app)}
       ${app.vaultStatus === 'create' ? createForm(app) : nothing}
       ${app.vaultStatus === 'locked' ? unlockForm(app) : nothing}
       ${app.vaultStatus === 'unlocked' ? html`<p class="muted small" role="status">Vault unlocked for this session. It locks again when you reload or disconnect.</p>` : nothing}

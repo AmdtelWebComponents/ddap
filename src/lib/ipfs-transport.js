@@ -4,13 +4,32 @@ import { VaultDataNotFoundError, VaultPublishError } from './vault-errors.js';
 
 export const DEFAULT_GATEWAY = IPFS_GATEWAY_URL;
 
-// Public gateways are read-only; tried in order after the configured gateway.
+// Public gateways are read-only and often refuse browser origins (CORS) or rate limit; tried last.
 export const FALLBACK_GATEWAYS = ['https://ipfs.io', 'https://dweb.link', 'https://w3s.link', 'https://gateway.pinata.cloud'];
 const GATEWAY_TIMEOUT_MS = 20000;
 
-/** @returns {string[]} the configured gateway first, then fallbacks, without duplicates */
-export function gatewayOrder(gateway = DEFAULT_GATEWAY) {
-  return [...new Set([gateway, ...FALLBACK_GATEWAYS].map((url) => url.replace(/\/+$/, '')))];
+/** @param {string} url */
+export function isDedicatedGateway(url) {
+  try {
+    return new URL(url).hostname.endsWith('.mypinata.cloud');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {string | string[]} [gateways] comma-separated URLs or a list
+ * @returns {string[]} dedicated gateways, other configured gateways, then public fallbacks; no duplicates
+ */
+export function gatewayOrder(gateways = DEFAULT_GATEWAY) {
+  const configured = (Array.isArray(gateways) ? gateways : String(gateways).split(','))
+    .map((url) => url.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return [...new Set([
+    ...configured.filter(isDedicatedGateway),
+    ...configured.filter((url) => !isDedicatedGateway(url)),
+    ...FALLBACK_GATEWAYS,
+  ])];
 }
 
 /**
@@ -24,6 +43,31 @@ export function createIpfsStore({
   fetchFn = fetch,
 } = {}) {
   const gateways = gatewayOrder(gateway);
+
+  /**
+   * Tries each gateway in order. Resolves with the first good body and the gateway that served it.
+   * @param {string} cid
+   * @returns {Promise<{ bytes: Uint8Array, gateway: string, dedicated: boolean }>}
+   */
+  async function fetchFromGateways(cid) {
+    const failures = [];
+    for (const base of gateways) {
+      try {
+        const response = await fetchFn(`${base}/ipfs/${cid}`, { signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS) });
+        if (response.ok) {
+          return { bytes: new Uint8Array(await response.arrayBuffer()), gateway: base, dedicated: isDedicatedGateway(base) };
+        }
+        failures.push({ gateway: base, reason: `HTTP ${response.status}` });
+      } catch (error) {
+        failures.push({ gateway: base, reason: error?.message || 'request failed' });
+      }
+      console.warn(`Gateway ${base} failed for ${cid}: ${failures.at(-1).reason}`);
+    }
+    const error = new VaultDataNotFoundError();
+    error.failures = failures;
+    throw error;
+  }
+
   return {
     /** @param {Uint8Array} bytes @returns {Promise<string>} CIDv1 */
     async add(bytes) {
@@ -35,18 +79,12 @@ export function createIpfsStore({
         throw new VaultPublishError('The IPFS node rejected the vault upload.');
       }
     },
-    /** Tries each gateway in order and returns the first successful body. @param {string} cid @returns {Promise<Uint8Array>} */
+    /** @param {string} cid @returns {Promise<Uint8Array>} */
     async fetchBytes(cid) {
-      for (const base of gateways) {
-        try {
-          const response = await fetchFn(`${base}/ipfs/${cid}`, { signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS) });
-          if (response.ok) return new Uint8Array(await response.arrayBuffer());
-        } catch {
-          // Try the next gateway.
-        }
-      }
-      throw new VaultDataNotFoundError();
+      return (await fetchFromGateways(cid)).bytes;
     },
+    /** @param {string} cid @returns {Promise<{ bytes: Uint8Array, gateway: string, dedicated: boolean }>} */
+    fetchBytesWithSource: fetchFromGateways,
     /** @param {string} cid Removes only this node's pin; other nodes may still hold the block. */
     async unpin(cid) {
       if (!client) return;

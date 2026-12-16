@@ -58,7 +58,7 @@ class ClosebyApp extends LitElement {
     verification: { state: true },
     syncState: { state: true }, pendingWrite: { state: true },
     busy: { state: true }, error: { state: true }, notice: { state: true },
-    menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true },
+    menuOpen: { state: true }, copyMessage: { state: true }, steps: { state: true }, stepDetails: { state: true },
     accountLabel: { state: true }, avatarWarning: { state: true }, pinServices: { state: true }, pinReport: { state: true },
   };
 
@@ -69,8 +69,9 @@ class ClosebyApp extends LitElement {
   // Bumped on lock or new sync so stale background results are ignored.
   #syncToken = 0;
   // Records each connect or unlock stage; the checklist view reads these.
-  #onStep = (id, status) => {
+  #onStep = (id, status, detail = null) => {
     this.steps = setStep(this.steps, id, status);
+    this.stepDetails = { ...this.stepDetails, [id]: detail };
   };
 
   constructor() {
@@ -96,6 +97,7 @@ class ClosebyApp extends LitElement {
     this.syncState = 'none';
     this.pendingWrite = false;
     this.steps = emptySteps();
+    this.stepDetails = {};
     this.accountLabel = '';
     this.avatarWarning = '';
     this.pinServices = readPinServices();
@@ -135,6 +137,7 @@ class ClosebyApp extends LitElement {
   async connect(wallet) {
     if (this.busy) return;
     this.steps = emptySteps();
+    this.stepDetails = {};
     await this.withBusy(async () => {
       this.#onStep('wallet', 'pending');
       const api = await wallet.provider.enable().catch(walletFailure('Enabling the wallet'));
@@ -229,6 +232,7 @@ class ClosebyApp extends LitElement {
   async disconnect() {
     await this.endVaultSession();
     this.steps = emptySteps();
+    this.stepDetails = {};
     this.copyMessage = '';
     this.identity = '';
     this.accountLabel = '';
@@ -264,6 +268,7 @@ class ClosebyApp extends LitElement {
     const form = event.currentTarget;
     const passphrase = String(new FormData(form).get('passphrase') || '');
     this.steps = emptySteps();
+    this.stepDetails = {};
     await this.withBusy(async () => {
       // Local-first: a device copy opens immediately and the network is checked in the background.
       const local = await this.vaultService.readLocal(this.identity, passphrase, { onStep: this.#onStep }).catch(() => null);
