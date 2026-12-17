@@ -181,6 +181,16 @@ input::placeholder, textarea::placeholder { color: #b5bdb5; }
 .vault-form { display: grid; gap: 8px; }
 .vault-form p { margin: 0 0 4px; font-size: 12px; line-height: 1.5; }
 .vault-form .button { justify-self: start; margin-top: 6px; }
+.backend-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.backend-choice input { margin: 0; flex: none; }
+.r2-settings { position: relative; }
+.r2-help { position: absolute; top: 8px; right: 8px; }
+.r2-guide { width: min(640px, calc(100% - 24px)); max-height: 85vh; overflow: auto; padding: 16px; border: 0; border-radius: 12px; }
+.r2-guide::backdrop { background: rgb(0 0 0 / 0.4); }
+.r2-guide pre { overflow-x: auto; padding: 8px; background: #f3f5f3; border-radius: 6px; }
+.r2-guide-close { display: flex; justify-content: flex-end; }
+.r2-field-map { width: 100%; border-collapse: collapse; }
+.r2-field-map th, .r2-field-map td { padding: 4px; text-align: left; vertical-align: top; }
 .sync-status { display: grid; gap: 8px; justify-items: start; }
 .danger-zone { padding-top: 10px; border-top: 1px dashed #e0d6cf; }
 .danger-zone summary { cursor: pointer; color: #a34a3c; font-size: 12px; }

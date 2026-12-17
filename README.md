@@ -44,7 +44,7 @@ Cloudflare R2 is the recommended default backend. Pick it in the vault panel's s
 
 Local export is the offline fallback. Use the vault panel's backup section to download an encrypted backup file. It needs the passphrase to open and works without any remote backend. Import it on a device that has no copy of the vault. Choosing local-only keeps saves on this device and publishes nothing to the network.
 
-Setup (free tier; check Cloudflare's current R2 limits before relying on it):
+Setup (free tier; check Cloudflare's current R2 limits before relying on it). The storage settings panel has a full guide with the exact CORS JSON and a table that maps each Closeby field to its Cloudflare label.
 
 1. In the Cloudflare dashboard, open R2 Object Storage and create a private bucket, for example `closeby-vaults`. Do not enable public access.
 2. Note your account ID. The S3 endpoint is `https://<account-id>.r2.cloudflarestorage.com`, and the region is `auto`.
