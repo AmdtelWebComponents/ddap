@@ -1,5 +1,5 @@
 // Device-only storage settings in localStorage. R2 keys stay in this browser and never enter the vault or the build.
-import { createR2Store } from './r2-store.js';
+import { createR2Store, isR2Endpoint } from './r2-store.js';
 
 export const STORAGE_SETTINGS_KEY = 'closeby-storage-settings';
 export const R2_DEFAULT_REGION = 'auto';
@@ -69,13 +69,14 @@ function validateR2(r2) {
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) {
     throw new Error('The R2 endpoint must be https and contain only the account host.');
   }
+  if (!isR2Endpoint(r2.endpoint)) throw new Error('The R2 endpoint must be a *.r2.cloudflarestorage.com address.');
   if (!BUCKET_PATTERN.test(r2.bucket)) throw new Error('Enter the bucket name: 3 to 63 lowercase letters, digits, or hyphens.');
   if (!r2.accessKeyId) throw new Error('Enter the R2 access key ID.');
   if (!r2.secretAccessKey) throw new Error('Enter the R2 secret access key.');
 }
 
 function isR2Ready(r2) {
-  return Boolean(r2.endpoint && r2.bucket && r2.accessKeyId && r2.secretAccessKey);
+  return Boolean(isR2Endpoint(r2.endpoint) && BUCKET_PATTERN.test(r2.bucket) && r2.accessKeyId && r2.secretAccessKey);
 }
 
 /** Summary for the settings panel. Never includes secrets. */

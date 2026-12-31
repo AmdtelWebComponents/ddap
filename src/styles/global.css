@@ -159,6 +159,11 @@ input::placeholder, textarea::placeholder { color: #b5bdb5; }
 .address-copy .button { flex: none; }
 .wallet-help .copy-status { min-height: 18px; margin: 4px 0; color: #527b62; }
 .wallet-safety { padding: 10px 12px; background: #f7f6ef; border-radius: 4px; color: #746e58; }
+.wallet-explain { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #e0e8df; border-radius: 5px; }
+.wallet-explain h4 { margin: 0 0 8px; color: #34413a; font-size: 13px; }
+.wallet-points { padding-left: 18px; margin: 0 0 10px; }
+.wallet-points li + li { margin-top: 6px; }
+.help-dialog h4 { margin: 14px 0 4px; color: #34413a; font-size: 13px; }
 .wallet-help-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .muted { color: #8c988e; font-size: 12px; line-height: 1.5; }
@@ -185,8 +190,8 @@ input::placeholder, textarea::placeholder { color: #b5bdb5; }
 .backend-choice input { margin: 0; flex: none; }
 .r2-settings { position: relative; }
 .r2-help { position: absolute; top: 8px; right: 8px; }
-.r2-guide { width: min(640px, calc(100% - 24px)); max-height: 85vh; overflow: auto; padding: 16px; border: 0; border-radius: 12px; }
-.r2-guide::backdrop { background: rgb(0 0 0 / 0.4); }
+.r2-guide, .help-dialog { width: min(640px, calc(100% - 24px)); max-height: 85vh; overflow: auto; padding: 16px; border: 0; border-radius: 12px; }
+.r2-guide::backdrop, .help-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .r2-guide pre { overflow-x: auto; padding: 8px; background: #f3f5f3; border-radius: 6px; }
 .r2-guide-close { display: flex; justify-content: flex-end; }
 .r2-field-map { width: 100%; border-collapse: collapse; }

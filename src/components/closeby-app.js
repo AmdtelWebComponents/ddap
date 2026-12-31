@@ -21,6 +21,7 @@ import { readAccountLabel, writeAccountLabel } from '../lib/account-label.js';
 import { describeStorage, normalizeStorageSettings, readStorageSettings, storageConfigFrom, writeStorageSettings } from '../lib/storage-settings.js';
 
 const VAULT_DATA_SCHEMA = 1;
+const MAX_BACKUP_BYTES = 1024 * 1024;
 
 // Shared transports; the per-wallet VaultStorageService is created on connect.
 const vaultCache = globalThis.indexedDB ? createIndexedDbVaultCache() : createMemoryVaultCache();
@@ -413,6 +414,10 @@ class ClosebyApp extends LitElement {
     }
     if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
       this.error = `Use the vault passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters).`;
+      return;
+    }
+    if (file.size > MAX_BACKUP_BYTES) {
+      this.error = 'This file is too large to be a vault backup.';
       return;
     }
     await this.withBusy(async () => {

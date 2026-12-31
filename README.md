@@ -4,13 +4,13 @@ A proposed mobile-first social network where people control their identity, prof
 
 ## Status
 
-This repository contains an early Astro, Lit, and Open Props prototype, not a working dating or social service. Phases 1 and 2 are merged into `main`. Phase 3 (`phase/03-pq-ipns-vault`, pushed for review) replaces the local-only vault with a Nostr + IPFS vault:
+This repository contains an early Astro, Lit, and Open Props prototype, not a working dating or social service. Phases 1 to 3 are merged into `main`. Phase 4 work is on `phase/04-social-discovery`; discovery has not started. The vault is encrypted in the browser and stored on a backend you choose (Cloudflare R2 by default, an IPFS node, or local-only), with a signed Nostr event pointing to it:
 
 - Cardano wallet sign-in through CIP-30 `signData` with a CIP-8 challenge, on mainnet and testnet. Signing is off-chain only; no transactions are sent. Verification is local only.
-- Profile fields (display name, avatar URL, bio) in a passphrase-encrypted vault, one per wallet address. Contents are encrypted with ML-KEM-768 and AES-GCM before they leave the browser, stored on IPFS, and pointed to by a signed Nostr event. A device cache in IndexedDB allows unlock without a network; the network is checked in the background.
+- Profile fields (display name, avatar URL, bio) in a passphrase-encrypted vault, one per wallet address. Contents are encrypted with ML-KEM-768 and AES-GCM before they leave the browser, stored on the chosen backend, and pointed to by a signed Nostr event. A device cache in IndexedDB allows unlock without a network; the network is checked in the background.
 - The wallet view shows the connected wallet's name and a shortened vault address. The full address appears on hover or focus, with a copy button. A connection checklist shows each stage and opens when work is in progress or has failed.
 
-The app has no application server. Vault writes go to the Kubo node you configure, and reads go through the configured IPFS gateway and Nostr relays, which can observe request metadata. Not implemented: replay protection, discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
+The app has no application server. Vault writes go to the R2 bucket or Kubo node you configure, and reads go through the configured IPFS gateway and Nostr relays, which can observe request metadata. Not implemented: replay protection, discovery, chat, video, and Midnight. Use fictional details only; do not use this prototype for production or real personal data. A lost vault passphrase makes the vault unrecoverable.
 
 Manually tested wallets: Lace, Nufi, Eternl, and Brave. Wallet support varies by browser and device; on mobile, try a compatible wallet's dApp browser. Disconnecting in the app only clears the page state; revoke permission through the wallet itself.
 

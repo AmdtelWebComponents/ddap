@@ -1,6 +1,6 @@
 # Development roadmap
 
-Status: Phases 1 and 2 are merged into `main`; phase 2's exit criteria are not yet fully met (see section 2). Phase 3 (`phase/03-pq-ipns-vault`, pushed for review) replaces the local vault's storage with Nostr + IPFS and adds ML-KEM-768 encryption, a device cache, a connection checklist, and avatar display. Phase 4 (section 4) is next. Phases are capability gates rather than calendar promises. Use synthetic data only until the real-user gates are met; mainnet sign-in is enabled, but no transactions are sent. Some work can run in parallel, but later features must not bypass earlier security dependencies.
+Status: Phases 1 and 2 are merged into `main`; phase 2's exit criteria are not yet fully met (see section 2). Phase 3 (`phase/03-pq-ipns-vault`, merged via PR #3) replaces the local vault's storage with a Nostr-pointed encrypted vault and adds ML-KEM-768 encryption, a device cache, a connection checklist, and avatar display. Phase 4 (section 4) is in progress on `phase/04-social-discovery`: storage backends (Cloudflare R2 default, IPFS node, local-only) and wallet and profile UX are done there; discovery has not started. Phases are capability gates rather than calendar promises. Use synthetic data only until the real-user gates are met; mainnet sign-in is enabled, but no transactions are sent. Some work can run in parallel, but later features must not bypass earlier security dependencies.
 
 The product direction is a social network for voluntary, privacy-conscious connections, with dating and meeting as optional experiences. People may eventually maintain separate pseudonymous personas and selectively demonstrate specified credentials or peer attestations. None of those verification or anonymity properties is implemented; see [identity and trust](identity.md).
 
@@ -29,7 +29,7 @@ The product direction is a social network for voluntary, privacy-conscious conne
 
 **Status (merged into `main` via PR #2; storage superseded by phase 3):**
 
-- Done: CIP-30 connection and CIP-8 `signData` challenge verified locally (Lace, Nufi, Eternl, and Brave tested manually); PBKDF2-SHA256 (600,000 iterations) and AES-GCM-256 vault; `.enc` export and restore; profile editing gated by unlock; tests for vault crypto and profiles. The app is serverless; no server route exists.
+- Done: CIP-30 connection and CIP-8 `signData` challenge verified locally (Lace, Nufi, Eternl, and Brave tested manually); PBKDF2-SHA256 (600,000 iterations) and AES-GCM-256 vault (superseded in phase 3); `.enc` export and restore; profile editing gated by unlock; tests for vault crypto and profiles. The app is serverless; no server route exists.
 - Open: replay protection (challenges are client-generated, so a captured signature can be replayed within its TTL); a two-device test; unit tests for `cardano-auth.js` and `cbor.js`; security review of authentication, browser storage, and recovery.
 
 **Exit:** two test devices can sign in where supported; a synthetic profile survives reload and can be restored from an encrypted export; replay and tampered vaults are rejected. Wallet access alone must not be presented as vault recovery.
@@ -61,7 +61,7 @@ The product direction is a social network for voluntary, privacy-conscious conne
 - Test block, report, pause discovery, unmatch, share/revoke, and abuse controls before increasing availability. Opt-in approximate location only after a separate inference and stalking-risk review.
 - Document enumeration, fake accounts, scraping, matching metadata, retention, and the limitations of revocation.
 
-**Status:** not started. Begin from `main` after phase 3 is merged, on `phase/04-social-discovery`. Decide first: invite-only or opt-in index; the minimal discovery projection; who operates the index and request routing; and how block, report, and revocation are enforced. Do not expose wallet addresses, vault pointers, or IPFS CIDs as discovery IDs.
+**Status:** not started. The `phase/04-social-discovery` branch holds only the storage and wallet and profile work so far. Decide first: invite-only or opt-in index; the minimal discovery projection; who operates the index and request routing; and how block, report, and revocation are enforced. Do not expose wallet addresses, vault pointers, or IPFS CIDs as discovery IDs.
 
 **Exit:** two synthetic accounts can discover through the selected consent model, mutually match, revoke future access, block, and report; enumeration and location abuse tests have documented results.
 

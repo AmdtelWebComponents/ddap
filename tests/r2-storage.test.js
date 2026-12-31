@@ -62,6 +62,13 @@ test('R2 refuses an endpoint that is not https and rejects a locator outside the
   await rejects(store.get('../other'), VaultDataNotFoundError);
 });
 
+test('R2 refuses a host outside Cloudflare R2 and any locator that is not a content-addressed vault object', async () => {
+  throws(() => createR2Store({ endpoint: 'https://example.com', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' }), /r2\.cloudflarestorage/);
+  const store = storeFor(createFakeR2());
+  await rejects(store.get('vaults/notes.txt'), VaultDataNotFoundError);
+  await rejects(store.get('vaults/../x.bin'), VaultDataNotFoundError);
+});
+
 test('a vault published to R2 is resolved on a fresh device through the pointer', async () => {
   const wallet = createFakeWallet(1);
   const network = createFakeNetwork();

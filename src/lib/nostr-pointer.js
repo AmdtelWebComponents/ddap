@@ -8,7 +8,7 @@ export const POINTER_D_TAG = 'closeby-vault';
 export const POINTER_VERSION = '2.0.0';
 // Pointers written before storage backends were named carry only a CID; they are read as IPFS.
 const LEGACY_POINTER_VERSION = '1.0.0';
-export const STORAGE_BACKENDS = ['ipfs', 'r2', 's3', 'local'];
+export const STORAGE_BACKENDS = ['ipfs', 'r2'];
 export const DEFAULT_RELAYS = NOSTR_RELAYS;
 // Hard cap for one pointer lookup, across all relays.
 export const QUERY_TIMEOUT_MS = 4000;

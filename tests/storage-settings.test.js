@@ -74,6 +74,7 @@ test('validation rejects a bad R2 endpoint or bucket, but an ipfs choice may lea
   const base = { backend: 'r2', r2: { endpoint: ENDPOINT, bucket: 'closeby-vaults', accessKeyId: 'a', secretAccessKey: 's' } };
   throws(() => normalizeStorageSettings({ ...base, r2: { ...base.r2, endpoint: 'http://acct.example' } }), /https/);
   throws(() => normalizeStorageSettings({ ...base, r2: { ...base.r2, endpoint: `${ENDPOINT}/bucket` } }), /account host/);
+  throws(() => normalizeStorageSettings({ ...base, r2: { ...base.r2, endpoint: 'https://example.com' } }), /r2\.cloudflarestorage/);
   throws(() => normalizeStorageSettings({ ...base, r2: { ...base.r2, bucket: 'Bad_Bucket' } }), /bucket/);
   throws(() => normalizeStorageSettings({ ...base, r2: { ...base.r2, accessKeyId: '' } }), /access key/);
   strictEqual(normalizeStorageSettings({ backend: 'ipfs', r2: { endpoint: '', bucket: '' } }).backend, 'ipfs');
