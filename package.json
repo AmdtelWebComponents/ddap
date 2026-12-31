@@ -20,6 +20,7 @@
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "^0.7.1",
     "astro": "^7.4.13",
+    "aws4fetch": "^1.0.20",
     "ipfs-http-client": "^60.0.1",
     "lit": "^3.3.3",
     "lucide": "^1.84.0",

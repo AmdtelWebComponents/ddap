@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
-import { buildPointerEvent, buildTombstoneEvent, createNostrPointerStore, QUERY_TIMEOUT_MS } from '../src/lib/nostr-pointer.js';
+import { finalizeEvent } from 'nostr-tools';
+import { buildPointerEvent, buildTombstoneEvent, createNostrPointerStore, POINTER_D_TAG, POINTER_KIND, QUERY_TIMEOUT_MS } from '../src/lib/nostr-pointer.js';
 import { VaultUnavailableError } from '../src/lib/vault-errors.js';
 
 // behaviour per relay URL: an array of events (answers), 'fail' (closes), or 'hang' (never answers).
@@ -27,7 +28,7 @@ function createRelayPool(behaviour) {
 
 const secretKey = generateSecretKey();
 const publicKey = getPublicKey(secretKey);
-const pointer = buildPointerEvent({ cid: 'bafyexample', secretKey, createdAt: 1_700_000_000 });
+const pointer = buildPointerEvent({ storage: 'ipfs', locator: 'bafyexample', secretKey, createdAt: 1_700_000_000 });
 
 test('a hanging relay does not block the lookup when another relay answers', async () => {
   const pool = createRelayPool({ 'wss://hang.test': 'hang', 'wss://ok.test': [pointer] });
@@ -49,6 +50,25 @@ test('the lookup rejects when every relay fails', async () => {
   const pool = createRelayPool({ 'wss://a.test': 'fail', 'wss://b.test': 'fail' });
   const store = createNostrPointerStore({ pool, relays: ['wss://a.test', 'wss://b.test'] });
   await assert.rejects(store.fetchLatestPointer(publicKey), VaultUnavailableError);
+});
+
+test('a pointer names its storage backend and locator', async () => {
+  const r2 = buildPointerEvent({ storage: 'r2', locator: 'vaults/abc.bin', secretKey, createdAt: 1_700_000_100 });
+  const result = await createNostrPointerStore({ pool: createRelayPool({ 'wss://a.test': [r2] }), relays: ['wss://a.test'] }).fetchLatestPointer(publicKey);
+  assert.deepEqual(result, { deleted: false, storage: 'r2', locator: 'vaults/abc.bin', cid: null, createdAt: 1_700_000_100 });
+});
+
+test('a legacy CID pointer is read as IPFS', async () => {
+  const legacy = finalizeEvent({ kind: POINTER_KIND, created_at: 1_700_000_050, tags: [['d', POINTER_D_TAG]], content: JSON.stringify({ cid: 'bafylegacy', version: '1.0.0' }) }, secretKey);
+  const result = await createNostrPointerStore({ pool: createRelayPool({ 'wss://a.test': [legacy] }), relays: ['wss://a.test'] }).fetchLatestPointer(publicKey);
+  assert.deepEqual(result, { deleted: false, storage: 'ipfs', locator: 'bafylegacy', cid: 'bafylegacy', createdAt: 1_700_000_050 });
+});
+
+test('pointers naming an unknown backend are ignored, and the builder refuses them', async () => {
+  const unknown = finalizeEvent({ kind: POINTER_KIND, created_at: 1_700_000_060, tags: [['d', POINTER_D_TAG]], content: JSON.stringify({ storage: 'dropbox', locator: 'x', version: '2.0.0' }) }, secretKey);
+  const result = await createNostrPointerStore({ pool: createRelayPool({ 'wss://a.test': [unknown] }), relays: ['wss://a.test'] }).fetchLatestPointer(publicKey);
+  assert.equal(result, null);
+  assert.throws(() => buildPointerEvent({ storage: 'dropbox', locator: 'x', secretKey, createdAt: 1 }), /Unknown storage backend/);
 });
 
 test('a tombstone resolves as deleted and an empty relay resolves to null', async () => {

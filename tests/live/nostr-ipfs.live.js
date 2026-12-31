@@ -16,7 +16,7 @@ test('a synthetic pointer published to relays can be read back', { skip: skipUnl
   const secretKey = generateSecretKey();
   const publicKey = getPublicKey(secretKey);
   const cid = `bafylive${Date.now()}`;
-  const event = buildPointerEvent({ cid, secretKey, createdAt: Math.floor(Date.now() / 1000) });
+  const event = buildPointerEvent({ storage: 'ipfs', locator: cid, secretKey, createdAt: Math.floor(Date.now() / 1000) });
 
   await store.publishPointer(event);
 

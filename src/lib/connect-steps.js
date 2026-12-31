@@ -35,3 +35,23 @@ export function hasStepError(steps) {
 export function hasStepActivity(steps) {
   return Object.values(steps).some((status) => status !== 'idle');
 }
+
+/**
+ * Says which gateway served the packet, or lists every failure.
+ * @param {{ gateway?: string | null, dedicated?: boolean, failures?: { gateway: string, reason: string }[] } | null} [detail]
+ */
+export function describeRetrieval(detail) {
+  if (detail?.gateway) {
+    return detail.dedicated ? `Retrieved via dedicated gateway (${detail.gateway})` : `Retrieved via public gateway (${detail.gateway})`;
+  }
+  if (detail?.failures?.length) {
+    return `All gateways failed: ${detail.failures.map(({ gateway, reason }) => `${gateway} (${reason})`).join('; ')}`;
+  }
+  return '';
+}
+
+/** Vault panel warning when a public gateway served the packet. */
+export function publicGatewayNote(detail) {
+  if (!detail?.gateway || detail.dedicated) return '';
+  return 'Served by a public gateway, which may be rate limited or blocked by the browser. Configure a dedicated gateway for reliable reads.';
+}

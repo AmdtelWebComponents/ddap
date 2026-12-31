@@ -49,7 +49,20 @@ test('publishes an encrypted vault and resolves it on a fresh device with the sa
   strictEqual(JSON.stringify(resolved.vault), JSON.stringify(vault));
 });
 
-test('publishes a Nostr pointer signed by the derived npub with only the CID and version', async () => {
+test('reports the gateway that served the packet on the blob step', async () => {
+  const wallet = createFakeWallet(1);
+  const network = createFakeNetwork();
+  await serviceFor(wallet, network).encryptAndPublish(vault, wallet.address, passphrase);
+
+  const steps = [];
+  const resolved = await serviceFor(createFakeWallet(1), network).resolveAndDecrypt(wallet.address, passphrase, {
+    onStep: (id, status, detail) => steps.push({ id, status, detail }),
+  });
+  deepStrictEqual(resolved.retrieval, { gateway: 'https://gateway.test', dedicated: false });
+  deepStrictEqual(steps.find((step) => step.id === 'blob' && step.status === 'success').detail, { gateway: 'https://gateway.test', dedicated: false });
+});
+
+test('publishes a Nostr pointer signed by the derived npub with only the storage, locator, and version', async () => {
   const wallet = createFakeWallet(1);
   const network = createFakeNetwork();
   const published = await serviceFor(wallet, network).encryptAndPublish(vault, wallet.address, passphrase);
@@ -60,7 +73,7 @@ test('publishes a Nostr pointer signed by the derived npub with only the CID and
   strictEqual(event.pubkey, published.npub);
   ok(verifyEvent(event));
   ok(event.tags.some(([name, value]) => name === 'd' && value === POINTER_D_TAG));
-  strictEqual(event.content, JSON.stringify({ cid: published.cid, version: POINTER_VERSION }));
+  strictEqual(event.content, JSON.stringify({ storage: 'ipfs', locator: published.cid, version: POINTER_VERSION }));
 });
 
 test('never stores plaintext profile data on IPFS or in the event', async () => {
@@ -144,7 +157,7 @@ test('ignores forged pointer events from other keys', async () => {
     kind: POINTER_KIND,
     created_at: Math.floor(Date.now() / 1000) + 100,
     tags: [['d', POINTER_D_TAG]],
-    content: JSON.stringify({ cid: 'bafyattacker', version: POINTER_VERSION }),
+    content: JSON.stringify({ storage: 'ipfs', locator: 'bafyattacker', version: POINTER_VERSION }),
   }, attacker));
   const resolved = await serviceFor(createFakeWallet(1), network).resolveAndDecrypt(wallet.address, passphrase);
   strictEqual(resolved.vault.profile.displayName, 'Ada Example');

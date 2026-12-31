@@ -19,13 +19,15 @@ This is an initial threat model and release checklist, not a security assessment
 | Messaging relay / TURN operator | IPs, timing, sizes, delivery and call metadata; outages or malicious signaling. | E2EE messages, authenticated signaling, relay-only calls, retention limits, independent verification, service choices. |
 | Lost device, wallet, or recovery material | Account takeover or permanent data loss. | Lock devices, independently protect vault keys, rehearse recovery and key rotation; explain loss and compromised-device limits. |
 
-## Phase 2 prototype limits
+## Prototype limits
 
 - The app is serverless: the wallet address and signature are not sent to any server. Any future server component must define retention before it is added.
 - A mainnet address is publicly traceable on-chain. The login links the local profile to that address for anyone who can see the address, so do not use real identity with this prototype.
 - Browser `localStorage` is readable by any script on the origin. Encryption protects data at rest only; unlocked profile data is in page memory and exposed to XSS.
 - The avatar URL makes the viewer's browser contact the image host, revealing IP address and timing.
-- PBKDF2 with 600,000 iterations may be slow on low-end phones. The passphrase rule checks only length.
+- Vault keys use PBKDF2-SHA512 (210,000 iterations) with ML-KEM-768, which may be slow on low-end phones. The passphrase rule checks only length (at least 12 characters).
+- R2 access keys and pin service tokens are stored in plaintext in `localStorage` on the device. Any script that runs on the origin can read them; the Content Security Policy reduces injected-script risk but does not protect stored secrets. Use a bucket-scoped token and revoke it if a device is lost.
+- The app cannot delete R2 objects. Each save writes a new content-addressed object and earlier revisions stay in the bucket. Deleting a vault publishes a tombstone and unpins IPFS copies, but R2 objects remain.
 - A lost passphrase makes the vault unrecoverable, and the vault cannot be reset by the operator.
 - Wallet sign-in proves control of a key, not age, uniqueness, or honesty.
 
