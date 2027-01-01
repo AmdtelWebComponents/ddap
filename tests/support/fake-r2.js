@@ -18,6 +18,10 @@ export function createFakeR2() {
       const bytes = objects.get(request.url);
       return bytes ? new Response(bytes, { status: 200 }) : new Response('Not found', { status: 404 });
     }
+    if (request.method === 'DELETE') {
+      const existed = objects.delete(request.url);
+      return new Response(null, { status: existed ? 204 : 404 });
+    }
     return new Response(null, { status: 405 });
   }
 

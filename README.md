@@ -53,7 +53,7 @@ Setup (free tier; check Cloudflare's current R2 limits before relying on it). Th
 
 The credentials are user secrets. They are entered on each device and kept in that browser's `localStorage` in plaintext, never in `PUBLIC_*` variables, the build, or the encrypted vault. Use a token scoped to one bucket, and remove it from the settings panel on shared devices.
 
-Limits: the app cannot delete R2 objects yet. Deleting a vault writes a tombstone that hides it from every device, but the encrypted packet remains in the bucket until you remove it in the dashboard. A lost passphrase still makes the vault unrecoverable.
+Limits: after each successful save the app deletes the superseded R2 object, best-effort; if that delete fails, the old packet stays until you remove it in the dashboard. Deleting a vault writes a tombstone that hides it from every device and removes the current R2 object when it can. Another device whose cache still points to a removed object may fail to read until it reconciles. A lost passphrase still makes the vault unrecoverable.
 
 ### Optional remote upload (no local Kubo)
 
@@ -79,7 +79,7 @@ Enter the service root. The app adds `/pins` itself, so an endpoint ending in `/
 - Services are stored only in this browser's `localStorage` (key `closeby-pin-services`), never in the encrypted vault or the build. Any script running on this origin can read the tokens, so use tokens limited to pinning and remove them on shared devices. Services from the earlier single-endpoint prototype (`closeby-pin-service`) are not migrated.
 - Browsers may block direct calls from this origin to a provider's API (CORS). Such failures show as "could not be reached"; this is a browser limitation, not a bad token.
 - A pin failure does not block saving. If some services fail, the state is partial; other devices may not be able to load the vault until a service pins it.
-- Deleting the vault asks each enabled service to unpin the last CID, best-effort. Copies may remain on other nodes, and older revisions are not unpinned.
+- Each successful save asks the Kubo node and each enabled pinning service to unpin the superseded CID, best-effort. Copies may remain on other IPFS nodes, and deleting the vault unpins the current CID the same way.
 
 Live checks against real relays and the configured Kubo node run with `pnpm run test:live`. They are not part of `pnpm test`.
 

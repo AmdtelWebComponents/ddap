@@ -25,9 +25,9 @@ This is an initial threat model and release checklist, not a security assessment
 - A mainnet address is publicly traceable on-chain. The login links the local profile to that address for anyone who can see the address, so do not use real identity with this prototype.
 - Browser `localStorage` is readable by any script on the origin. Encryption protects data at rest only; unlocked profile data is in page memory and exposed to XSS.
 - The avatar URL makes the viewer's browser contact the image host, revealing IP address and timing.
-- Vault keys use PBKDF2-SHA512 (210,000 iterations) with ML-KEM-768, which may be slow on low-end phones. The passphrase rule checks only length (at least 12 characters).
+- Vault contents use PBKDF2-SHA512 (210,000 iterations) plus ML-KEM-768 for the packet. The ML-KEM key pair is derived from the wallet signature, so it adds no secret independent of that signature; the passphrase is the independent factor. Saves require at least 12 characters and reject a few trivially weak passphrases; this is not a breached-password check. Changing iterations or the KDF requires a new packet version, because it re-derives every key.
 - R2 access keys and pin service tokens are stored in plaintext in `localStorage` on the device. Any script that runs on the origin can read them; the Content Security Policy reduces injected-script risk but does not protect stored secrets. Use a bucket-scoped token and revoke it if a device is lost.
-- The app cannot delete R2 objects. Each save writes a new content-addressed object and earlier revisions stay in the bucket. Deleting a vault publishes a tombstone and unpins IPFS copies, but R2 objects remain.
+- Each save writes a new content-addressed R2 object, then deletes the superseded one, best-effort. A failed delete leaves the old object until removed manually. Deleting a vault publishes a tombstone, unpins the current IPFS CID, and deletes the current R2 object when possible. Copies on other IPFS nodes and cached copies on other devices are outside the app's control.
 - A lost passphrase makes the vault unrecoverable, and the vault cannot be reset by the operator.
 - Wallet sign-in proves control of a key, not age, uniqueness, or honesty.
 

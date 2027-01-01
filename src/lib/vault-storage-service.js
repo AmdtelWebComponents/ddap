@@ -3,6 +3,7 @@ import { bech32FromAddress, bytesFromHex, challengePayloadHex, verifyChallengeSi
 import { decodeCbor } from './cbor.js';
 import { fromBase64, toBase64, utf8, wipe } from './bytes.js';
 import { buildPointerEvent, buildTombstoneEvent } from './nostr-pointer.js';
+import { passphraseProblem } from './passphrase-strength.js';
 import { deriveKemKeyPair, openPayload, sealPayload } from './pq-vault.js';
 import { createMemoryVaultCache } from './vault-cache.js';
 import { deriveNostrKeys, deriveVaultRoot, vaultKeyMessage } from './vault-keys.js';
@@ -74,7 +75,7 @@ export class VaultStorageService {
    *   ipfs: ReturnType<import('./ipfs-transport.js').createIpfsStore>,
    *   pinner?: { pin(cid: string, options?: { skipIds?: string[] }): Promise<PinSummary>, unpin(cid: string): Promise<PinSummary> },
    *   remoteUploader?: { upload(bytes: Uint8Array): Promise<{ ok: boolean, cid: string | null, via: string | null, attempts: Array<object> }> },
-   *   objectStore?: { id: string, put(bytes: Uint8Array): Promise<string>, get(locator: string): Promise<Uint8Array> } | null,
+   *   objectStore?: { id: string, put(bytes: Uint8Array): Promise<string>, get(locator: string): Promise<Uint8Array>, delete(locator: string): Promise<void> } | null,
    *   cache?: { get(key: string): Promise<any>, put(key: string, entry: any): Promise<void>, delete(key: string): Promise<void> },
    *   now?: () => number,
    *   retryDelaysMs?: number[],
@@ -119,11 +120,13 @@ export class VaultStorageService {
    */
   async encryptAndPublish(vault, walletAddress, passphrase, { force = false } = {}) {
     assertPassphrase(passphrase);
+    const problem = passphraseProblem(passphrase);
+    if (problem) throw new Error(problem);
     const keys = await this.#keysFor(walletAddress);
     const localOnly = this.#backend === 'local-only';
-    const remoteRevision = force || localOnly ? 0 : await this.#remoteRevision(keys, passphrase);
+    const remote = force || localOnly ? { revision: 0, location: null } : await this.#remoteVersion(keys, passphrase);
     const cached = await this.#cache.get(keys.publicKey);
-    const revision = Math.max(remoteRevision, cached?.revision ?? 0) + 1;
+    const revision = Math.max(remote.revision, cached?.revision ?? 0) + 1;
     const updatedAt = new Date(this.#now()).toISOString();
 
     const packet = await sealPayload({
@@ -147,6 +150,7 @@ export class VaultStorageService {
 
     await this.#pointers.publishPointer(event);
     await this.#cache.put(keys.publicKey, { storage, locator, packet, revision, updatedAt, createdAt, pending: false, force: false });
+    if (remote.location && !sameLocation(remote.location, { storage, locator })) await this.#removeSuperseded(remote.location);
     return { npub: keys.publicKey, storage, locator, cid: cidOf({ storage, locator }), revision, updatedAt, eventId: event.id, pin, upload, published: true };
   }
 
@@ -210,6 +214,18 @@ export class VaultStorageService {
       const message = error instanceof Error ? error.message : 'Remote pinning failed.';
       return { state: 'failed', services: [{ name: 'Pinning', state: 'failed', message, hint: '', httpStatus: null, body: '' }] };
     }
+  }
+
+  /**
+   * Unpins or deletes a copy that a newer pointer replaced. Runs after the new pointer is live and never throws.
+   * @param {{ storage: string, locator: string }} location
+   */
+  async #removeSuperseded({ storage, locator }) {
+    if (storage === 'ipfs') {
+      await Promise.allSettled([this.#ipfs.unpin?.(locator), this.#pinner?.unpin(locator)]);
+      return;
+    }
+    if (this.#objectStore?.id === storage) await this.#objectStore.delete(locator).catch(() => {});
   }
 
   /** @param {string} walletAddress hex address */
@@ -291,6 +307,7 @@ export class VaultStorageService {
     } catch {
       // Best-effort: a remote service that keeps the pin still leaves the tombstone in place.
     }
+    if (current?.storage === 'r2') await this.#removeSuperseded(current);
     await this.destroy();
     return { unpin };
   }
@@ -547,16 +564,17 @@ export class VaultStorageService {
   }
 
   /**
-   * Returns the published revision, or 0 when no pointer or a tombstone exists.
+   * Returns the published revision and its location; revision 0 when no pointer or a tombstone exists.
    * Refuses to overwrite a vault this passphrase cannot open; other errors surface unchanged.
    */
-  async #remoteRevision(keys, passphrase) {
+  async #remoteVersion(keys, passphrase) {
     const pointer = await this.#pointers.fetchLatestPointer(keys.publicKey);
-    if (!pointer || pointer.deleted) return 0;
+    if (!pointer || pointer.deleted) return { revision: 0, location: null };
     // A missing pointer target is not treated as empty; overwriting could lose the vault during a gateway outage.
     const { bytes: packet } = await this.#fetchFrom(pointer);
     try {
-      return (await this.#openPacket(packet, keys, passphrase)).revision;
+      const { revision } = await this.#openPacket(packet, keys, passphrase);
+      return { revision, location: locationOf(pointer) };
     } catch (error) {
       if (error instanceof WrongPassphraseError) {
         throw new VaultPublishError('This wallet already has a vault that this passphrase cannot open. Use the original passphrase.');

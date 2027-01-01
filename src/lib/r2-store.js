@@ -83,5 +83,21 @@ export function createR2Store({ endpoint, bucket, accessKeyId, secretAccessKey, 
       if (!response.ok) throw new VaultUnavailableError(`Cloudflare R2 returned HTTP ${response.status}.`);
       return new Uint8Array(await response.arrayBuffer());
     },
+
+    /**
+     * Removes a superseded vault object. A missing object counts as removed.
+     * @param {string} locator object key from a pointer
+     */
+    async delete(locator) {
+      if (typeof locator !== 'string' || !OBJECT_KEY_PATTERN.test(locator)) {
+        throw new VaultDataNotFoundError('The R2 locator is not a vault object.');
+      }
+      const request = await client.sign(urlFor(locator), { method: 'DELETE' });
+      const response = await fetchFn(request).catch(() => {
+        throw new VaultPublishError('Could not reach Cloudflare R2 to remove an old revision.');
+      });
+      if (response.status === 404) return;
+      if (!response.ok) throw new VaultPublishError(`Cloudflare R2 could not remove an old revision (HTTP ${response.status}).`);
+    },
   };
 }
